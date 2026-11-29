@@ -1,0 +1,23 @@
+packages:
+  - apps/web
+
+# pnpm 11 ignores dependency build scripts by default (strictDepBuilds)
+# and a fresh `pnpm install` fails with ERR_PNPM_IGNORED_BUILDS when
+# one is ignored. The only ignored build script in this tree is
+# protobufjs@6.11.6 (transitive via @cosmjs/stargate -> @confio/ics23,
+# pulled in as a peer dep of @qorechain/wallet-adapter).
+# Its postinstall (scripts/postinstall.js) only creates cli/node_modules
+# and warns on a version-scheme mismatch — it builds nothing the app
+# needs, but it must be explicitly allowed or the install fails.
+#
+# Root cause of the second failed Vercel deploy: pnpm 11's install path
+# reads `allowBuilds` (see DEPS_BUILD_CONFIG_KEYS in the installed pnpm
+# 11.25.0); `onlyBuiltDependencies` is a legacy setting that
+# `pnpm approve-builds` deletes, and it did not stop the error on
+# Vercel. `allowBuilds` is the current setting; the legacy list is kept
+# below only as a fallback for older pnpm versions.
+allowBuilds:
+  protobufjs: true
+
+onlyBuiltDependencies:
+  - protobufjs

@@ -1,0 +1,633 @@
+/**
+ * VAULTORA RELAY — design system (Phase 0).
+ *
+ * Relay is a separate product from the Vaultora Stellar vault, with its own
+ * identity: black ground, gold seal, serif display type, mono data type,
+ * square "sealed document" panels, and a horizontal transmission pipeline
+ * for navigation. Nothing here is shared with the vault screens.
+ *
+ * All tokens and classes are scoped under `.relay-root`, so this file
+ * cannot restyle any other screen. Tokens live here and here only;
+ * components use the tokens, never hard-coded colours.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Tokens                                                              */
+/* ------------------------------------------------------------------ */
+
+.relay-root {
+  /* Palette — gold on black */
+  --relay-black: #000000;
+  --relay-bg: #050403;
+  --relay-panel: #0c0a07;
+  --relay-panel-2: #120f0a;
+  --relay-panel-3: #1a150b;
+  --relay-gold: #d4af37;
+  --relay-gold-bright: #f2d06b;
+  --relay-gold-soft: #e9c766;
+  --relay-gold-deep: #8c6d1f;
+  --relay-gold-ink: #0a0803;
+  --relay-line: rgba(212, 175, 55, 0.22);
+  --relay-line-strong: rgba(212, 175, 55, 0.48);
+  --relay-line-faint: rgba(212, 175, 55, 0.12);
+  --relay-text: #f4edda;
+  --relay-soft: #cfc3a5;
+  --relay-muted: #9b9077;
+  --relay-faint: #6e6450;
+  --relay-danger: #e5a3a3;
+  --relay-danger-line: rgba(229, 163, 163, 0.42);
+  --relay-danger-bg: rgba(120, 40, 44, 0.16);
+
+  /* Type */
+  --relay-font-display: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --relay-font-body: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --relay-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --relay-text-display: clamp(2.125rem, 6vw, 3.5rem);
+  --relay-text-h1: 1.75rem;
+  --relay-text-h2: 1.1875rem;
+  --relay-text-body: 0.9375rem;
+  --relay-text-small: 0.8125rem;
+  --relay-text-micro: 0.6875rem;
+  --relay-leading-body: 1.65;
+  --relay-leading-tight: 1.15;
+
+  /* Spacing scale */
+  --relay-space-1: 4px;
+  --relay-space-2: 8px;
+  --relay-space-3: 12px;
+  --relay-space-4: 16px;
+  --relay-space-5: 24px;
+  --relay-space-6: 32px;
+  --relay-space-7: 48px;
+  --relay-space-8: 64px;
+
+  /* Shape, shadow, motion */
+  --relay-radius: 2px;
+  --relay-radius-lg: 4px;
+  --relay-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --relay-glow: 0 0 0 1px rgba(212, 175, 55, 0.35), 0 8px 32px rgba(212, 175, 55, 0.12);
+  --relay-duration: 160ms;
+  --relay-ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+/* ------------------------------------------------------------------ */
+/* Root + shell                                                        */
+/* ------------------------------------------------------------------ */
+
+.relay-root {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse 90% 420px at 50% -120px, rgba(212, 175, 55, 0.09), transparent 70%),
+    var(--relay-black);
+  color: var(--relay-text);
+  font-family: var(--relay-font-body);
+  font-size: var(--relay-text-body);
+  line-height: var(--relay-leading-body);
+}
+
+.relay-root * { box-sizing: border-box; }
+
+.relay-root a { color: var(--relay-gold-soft); }
+.relay-root a:hover { color: var(--relay-gold-bright); }
+
+.relay-root :focus-visible {
+  outline: 2px solid var(--relay-gold-bright);
+  outline-offset: 2px;
+}
+
+.relay-shell {
+  width: min(100%, 1080px);
+  margin: 0 auto;
+  padding: 0 var(--relay-space-5);
+}
+
+.relay-main {
+  padding: var(--relay-space-6) 0 var(--relay-space-8);
+  animation: relay-rise 260ms var(--relay-ease) both;
+}
+
+@keyframes relay-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ------------------------------------------------------------------ */
+/* Brand + header                                                      */
+/* ------------------------------------------------------------------ */
+
+.relay-header { padding-top: var(--relay-space-5); }
+
+.relay-header__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--relay-space-3) var(--relay-space-4);
+}
+
+.relay-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--relay-space-3);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The seal: a square within a square, a diamond at its centre. */
+.relay-mark {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--relay-gold);
+  outline: 1px solid var(--relay-line);
+  outline-offset: 3px;
+  color: var(--relay-gold);
+  background: var(--relay-panel);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.relay-wordmark { display: grid; gap: 1px; line-height: 1.1; }
+.relay-wordmark__vaultora {
+  color: var(--relay-muted);
+  font-size: var(--relay-text-micro);
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+}
+.relay-wordmark__relay {
+  color: var(--relay-gold);
+  font-family: var(--relay-font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.relay-header__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--relay-space-2);
+  margin-left: auto;
+}
+
+/* The signal line: a hairline of gold drawn under the header. */
+.relay-signal {
+  height: 2px;
+  margin-top: var(--relay-space-4);
+  border: 0;
+  background: linear-gradient(90deg, var(--relay-gold) 0%, rgba(212, 175, 55, 0.35) 55%, transparent 100%);
+  animation: relay-draw 600ms var(--relay-ease) both;
+}
+
+@keyframes relay-draw {
+  from { transform: scaleX(0); transform-origin: left; }
+  to { transform: scaleX(1); transform-origin: left; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Pipeline navigation — Relay's own nav, a numbered transmission line */
+/* ------------------------------------------------------------------ */
+
+.relay-pipeline {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  margin-top: var(--relay-space-1);
+  scrollbar-width: none;
+}
+.relay-pipeline::-webkit-scrollbar { display: none; }
+
+.relay-pipeline__step {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: baseline;
+  gap: var(--relay-space-2);
+  min-width: max-content;
+  padding: var(--relay-space-3) var(--relay-space-4) var(--relay-space-3) 0;
+  border: 0;
+  border-bottom: 1px solid var(--relay-line-faint);
+  color: var(--relay-muted);
+  background: transparent;
+  font-size: var(--relay-text-small);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--relay-duration) var(--relay-ease), border-color var(--relay-duration) var(--relay-ease);
+}
+.relay-pipeline__step:hover { color: var(--relay-soft); }
+.relay-pipeline__step[aria-current="page"] {
+  border-bottom-color: var(--relay-gold);
+  color: var(--relay-gold-bright);
+}
+.relay-pipeline__num {
+  color: var(--relay-gold-deep);
+  font-family: var(--relay-font-mono);
+  font-size: var(--relay-text-micro);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.relay-pipeline__step[aria-current="page"] .relay-pipeline__num { color: var(--relay-gold); }
+
+/* ------------------------------------------------------------------ */
+/* Type                                                                */
+/* ------------------------------------------------------------------ */
+
+.relay-kicker {
+  margin: 0 0 var(--relay-space-2);
+  color: var(--relay-gold);
+  font-size: var(--relay-text-micro);
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.relay-display {
+  margin: 0;
+  font-family: var(--relay-font-display);
+  font-size: var(--relay-text-display);
+  font-weight: 700;
+  line-height: var(--relay-leading-tight);
+  letter-spacing: -0.01em;
+}
+.relay-display em { color: var(--relay-gold); font-style: normal; }
+
+.relay-h1 {
+  margin: 0;
+  font-family: var(--relay-font-display);
+  font-size: var(--relay-text-h1);
+  font-weight: 700;
+  line-height: var(--relay-leading-tight);
+}
+
+.relay-h2 {
+  margin: 0;
+  font-family: var(--relay-font-display);
+  font-size: var(--relay-text-h2);
+  font-weight: 700;
+  line-height: var(--relay-leading-tight);
+}
+
+.relay-lede { max-width: 62ch; margin: var(--relay-space-3) 0 0; color: var(--relay-soft); }
+.relay-copy { color: var(--relay-soft); }
+.relay-copy strong { color: var(--relay-text); }
+.relay-copy code,
+.relay-mono {
+  color: var(--relay-gold-soft);
+  font-family: var(--relay-font-mono);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+.relay-fine { color: var(--relay-muted); font-size: var(--relay-text-small); }
+
+/* ------------------------------------------------------------------ */
+/* Buttons                                                             */
+/* ------------------------------------------------------------------ */
+
+.relay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--relay-space-2);
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: var(--relay-radius);
+  font-family: var(--relay-font-body);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background var(--relay-duration) var(--relay-ease),
+    color var(--relay-duration) var(--relay-ease),
+    border-color var(--relay-duration) var(--relay-ease),
+    transform var(--relay-duration) var(--relay-ease),
+    box-shadow var(--relay-duration) var(--relay-ease);
+}
+.relay-btn:hover:not(:disabled) { transform: translateY(-1px); }
+.relay-btn:disabled { cursor: not-allowed; opacity: 0.38; }
+
+.relay-btn--primary {
+  color: var(--relay-gold-ink);
+  background: linear-gradient(160deg, var(--relay-gold-bright) 0%, var(--relay-gold) 55%, #b8912a 100%);
+  box-shadow: 0 6px 24px rgba(212, 175, 55, 0.18);
+}
+.relay-btn--primary:hover:not(:disabled) { box-shadow: var(--relay-glow); }
+
+.relay-btn--ghost {
+  border-color: var(--relay-line-strong);
+  color: var(--relay-gold-soft);
+  background: transparent;
+}
+.relay-btn--ghost:hover:not(:disabled) {
+  border-color: var(--relay-gold);
+  color: var(--relay-gold-bright);
+  background: rgba(212, 175, 55, 0.07);
+}
+
+.relay-btn--danger {
+  border-color: var(--relay-danger-line);
+  color: var(--relay-danger);
+  background: transparent;
+}
+.relay-btn--danger:hover:not(:disabled) { background: var(--relay-danger-bg); }
+
+/* ------------------------------------------------------------------ */
+/* Cards — sealed documents: square corners, hairline gold, corner seal */
+/* ------------------------------------------------------------------ */
+
+.relay-card {
+  position: relative;
+  padding: var(--relay-space-5);
+  border: 1px solid var(--relay-line);
+  border-radius: var(--relay-radius);
+  background: linear-gradient(180deg, var(--relay-panel-2), var(--relay-panel));
+  box-shadow: var(--relay-shadow);
+}
+.relay-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 22px;
+  height: 22px;
+  border-top: 2px solid var(--relay-gold);
+  border-left: 2px solid var(--relay-gold);
+  pointer-events: none;
+}
+.relay-card--featured { border-color: var(--relay-line-strong); }
+.relay-card--flat { box-shadow: none; }
+
+.relay-card__kicker {
+  margin: 0 0 var(--relay-space-2);
+  color: var(--relay-gold);
+  font-size: var(--relay-text-micro);
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+.relay-card__title {
+  margin: 0 0 var(--relay-space-2);
+  font-family: var(--relay-font-display);
+  font-size: var(--relay-text-h2);
+  font-weight: 700;
+  line-height: var(--relay-leading-tight);
+}
+.relay-card__body { margin-top: var(--relay-space-3); }
+.relay-card__body > :first-child { margin-top: 0; }
+
+/* ------------------------------------------------------------------ */
+/* Badges, alerts, fields, lists, stats                                */
+/* ------------------------------------------------------------------ */
+
+.relay-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--relay-line);
+  border-radius: 999px;
+  color: var(--relay-soft);
+  font-family: var(--relay-font-mono);
+  font-size: var(--relay-text-micro);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.relay-badge--gold {
+  border-color: var(--relay-gold);
+  color: var(--relay-gold-ink);
+  background: var(--relay-gold);
+  font-weight: 700;
+}
+.relay-badge--danger { border-color: var(--relay-danger-line); color: var(--relay-danger); }
+.relay-badge--muted { color: var(--relay-muted); }
+
+.relay-alert {
+  display: flex;
+  gap: var(--relay-space-3);
+  align-items: flex-start;
+  margin-bottom: var(--relay-space-4);
+  padding: var(--relay-space-4);
+  border: 1px solid var(--relay-line);
+  border-left: 3px solid var(--relay-gold);
+  border-radius: var(--relay-radius);
+  background: var(--relay-panel);
+  font-size: var(--relay-text-small);
+  line-height: 1.6;
+}
+.relay-alert--error {
+  border-left-color: var(--relay-danger);
+  border-color: var(--relay-danger-line);
+  color: var(--relay-danger);
+  background: var(--relay-danger-bg);
+}
+.relay-alert--notice { color: var(--relay-gold-soft); }
+
+.relay-field { display: grid; gap: var(--relay-space-2); min-width: 0; }
+.relay-field__label {
+  color: var(--relay-muted);
+  font-size: var(--relay-text-micro);
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.relay-field__hint { color: var(--relay-faint); font-size: var(--relay-text-small); }
+
+.relay-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--relay-line);
+  border-radius: var(--relay-radius);
+  color: var(--relay-text);
+  background: var(--relay-black);
+  font-family: var(--relay-font-body);
+  font-size: var(--relay-text-small);
+}
+.relay-input::placeholder { color: var(--relay-faint); }
+.relay-input:focus {
+  border-color: var(--relay-gold);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--relay-gold);
+}
+textarea.relay-input { min-height: 112px; resize: vertical; line-height: 1.6; }
+select.relay-input { appearance: auto; }
+input[type="file"].relay-input { padding: 9px 12px; }
+
+.relay-stat { display: grid; gap: 2px; }
+.relay-stat__value {
+  color: var(--relay-gold);
+  font-family: var(--relay-font-display);
+  font-size: 2.375rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.relay-stat__label {
+  color: var(--relay-muted);
+  font-size: var(--relay-text-micro);
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* Hairline rows inside a card — one panel, many records. */
+.relay-list { display: grid; }
+.relay-list__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--relay-space-2) var(--relay-space-3);
+  padding: var(--relay-space-4) 0;
+  border-bottom: 1px solid var(--relay-line-faint);
+}
+.relay-list__row:last-child { border-bottom: 0; }
+.relay-list__row:first-child { padding-top: var(--relay-space-2); }
+.relay-list__main { flex: 1 1 220px; min-width: 0; }
+.relay-list__title { color: var(--relay-text); font-weight: 600; overflow-wrap: anywhere; }
+.relay-list__meta { color: var(--relay-muted); font-size: var(--relay-text-small); overflow-wrap: anywhere; }
+.relay-list__actions { display: flex; flex-wrap: wrap; gap: var(--relay-space-2); }
+
+/* ------------------------------------------------------------------ */
+/* Hero, grids, footer, busy, empty                                    */
+/* ------------------------------------------------------------------ */
+
+.relay-hero { text-align: center; padding: var(--relay-space-7) 0 var(--relay-space-6); }
+.relay-hero__seal {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto var(--relay-space-5);
+  border: 1px solid var(--relay-gold);
+  outline: 1px solid var(--relay-line);
+  outline-offset: 6px;
+  color: var(--relay-gold);
+  background: var(--relay-panel);
+  font-size: 26px;
+  animation: relay-seal 900ms var(--relay-ease) both;
+}
+@keyframes relay-seal {
+  from { opacity: 0; transform: rotate(-8deg) scale(0.94); }
+  to { opacity: 1; transform: rotate(0deg) scale(1); }
+}
+.relay-hero .relay-lede { margin-right: auto; margin-left: auto; }
+.relay-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--relay-space-3);
+  margin-top: var(--relay-space-5);
+}
+.relay-hero__strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--relay-space-2);
+  margin-top: var(--relay-space-6);
+}
+
+/* Spacing helpers — the only sanctioned margins; no inline styles. */
+.relay-mt-3 { margin-top: var(--relay-space-3); }
+.relay-mt-4 { margin-top: var(--relay-space-4); }
+.relay-mt-5 { margin-top: var(--relay-space-5); }
+.relay-textarea--tall { min-height: 160px; }
+
+.relay-grid { display: grid; gap: var(--relay-space-4); }
+.relay-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.relay-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.relay-stack { display: grid; gap: var(--relay-space-3); align-content: start; }
+.relay-actions { display: flex; flex-wrap: wrap; gap: var(--relay-space-2); }
+.relay-section { animation: relay-rise 260ms var(--relay-ease) both; }
+.relay-section-head { margin-bottom: var(--relay-space-5); }
+.relay-divider {
+  height: 1px;
+  margin: var(--relay-space-6) 0;
+  border: 0;
+  background: linear-gradient(90deg, transparent, var(--relay-line-strong), transparent);
+}
+
+.relay-limits { margin: var(--relay-space-2) 0 0; padding-left: 0; list-style: none; }
+.relay-limits li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: var(--relay-space-3);
+  padding: var(--relay-space-3) 0;
+  border-bottom: 1px solid var(--relay-line-faint);
+  color: var(--relay-soft);
+  font-size: var(--relay-text-small);
+  line-height: 1.65;
+}
+.relay-limits li:last-child { border-bottom: 0; }
+.relay-limits__num {
+  color: var(--relay-gold);
+  font-family: var(--relay-font-mono);
+  font-size: var(--relay-text-small);
+}
+
+.relay-empty {
+  padding: var(--relay-space-6) var(--relay-space-4);
+  border: 1px dashed var(--relay-line-strong);
+  border-radius: var(--relay-radius);
+  text-align: center;
+}
+.relay-empty__title {
+  margin: 0;
+  font-family: var(--relay-font-display);
+  font-size: var(--relay-text-h2);
+  font-weight: 700;
+}
+.relay-empty p { margin: var(--relay-space-2) auto 0; max-width: 44ch; color: var(--relay-muted); font-size: var(--relay-text-small); }
+
+.relay-busy { display: inline-flex; align-items: center; gap: var(--relay-space-2); margin-bottom: var(--relay-space-4); color: var(--relay-muted); font-size: var(--relay-text-small); }
+.relay-busy__ring {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--relay-line);
+  border-top-color: var(--relay-gold);
+  border-radius: 50%;
+  animation: relay-spin 700ms linear infinite;
+}
+@keyframes relay-spin { to { transform: rotate(360deg); } }
+
+.relay-footer {
+  padding: var(--relay-space-5) 0 var(--relay-space-6);
+  border-top: 1px solid var(--relay-line-faint);
+  color: var(--relay-faint);
+  font-family: var(--relay-font-mono);
+  font-size: var(--relay-text-micro);
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ */
+/* Responsive                                                          */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 820px) {
+  .relay-grid--2, .relay-grid--3 { grid-template-columns: 1fr; }
+  .relay-header__chips { margin-left: 0; }
+}
+
+@media (max-width: 560px) {
+  .relay-shell { padding: 0 var(--relay-space-4); }
+  .relay-hero { padding: var(--relay-space-6) 0 var(--relay-space-5); }
+  .relay-hero__actions { flex-direction: column; }
+  .relay-hero__actions .relay-btn { width: 100%; }
+  .relay-card { padding: var(--relay-space-4); }
+  .relay-pipeline__step { padding-right: var(--relay-space-3); }
+  .relay-stat__value { font-size: 2rem; }
+  .relay-limits li { grid-template-columns: 22px 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .relay-main, .relay-section, .relay-hero__seal, .relay-signal { animation: none; }
+  .relay-btn { transition: none; }
+  .relay-busy__ring { animation-duration: 1400ms; }
+}
