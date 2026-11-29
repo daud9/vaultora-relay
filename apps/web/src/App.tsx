@@ -277,8 +277,12 @@ function App() {
   const [cloudVaultInfo, setCloudVaultInfo] = useState<CloudVaultInfo | null>(null);
   const [cloudSyncResult, setCloudSyncResult] = useState<CloudSyncResult | null>(null);
   const [section, setSection] = useState<Section>(() => sectionFromHash());
-  // Relay lives under #relay and renders instead of the Stellar vault shell.
-  const [relayOpen, setRelayOpen] = useState(() => window.location.hash.startsWith("#relay"));
+  // Relay is this site's home: it renders on an empty hash as well as #relay.
+  // The Stellar vault screens stay reachable only through their section hashes.
+  const [relayOpen, setRelayOpen] = useState(() => {
+    const hash = window.location.hash;
+    return hash === "" || hash.startsWith("#relay");
+  });
   const [documents, setDocuments] = useState<VaultDocument[]>([]);
   const [workspaces, setWorkspaces] = useState<VaultWorkspace[]>([]);
   const [savedLinks, setSavedLinks] = useState<VaultSavedLink[]>([]);
@@ -388,7 +392,7 @@ function App() {
   useEffect(() => {
     let alive = true;
     void hasLocalVault().then((exists) => { if (alive) setAccessMode(exists ? "locked" : "setup"); }).catch(() => { if (alive) { setAccessMode("setup"); setAccessError("This browser could not open local vault storage."); } });
-    const onHashChange = () => { setSection(sectionFromHash()); setRelayOpen(window.location.hash.startsWith("#relay")); };
+    const onHashChange = () => { const hash = window.location.hash; setSection(sectionFromHash()); setRelayOpen(hash === "" || hash.startsWith("#relay")); };
     window.addEventListener("hashchange", onHashChange);
     return () => { alive = false; window.removeEventListener("hashchange", onHashChange); };
   }, []);

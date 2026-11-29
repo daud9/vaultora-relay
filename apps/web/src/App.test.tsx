@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import * as localVault from "./lib/localVault";
 import * as wallet from "./lib/wallet";
 import * as passkeyWallet from "./lib/passkeyWallet";
+import { fakeIndexedDB, resetFakeIdb } from "./relay/__tests__/fakeIdb";
 
 vi.mock("./lib/passkeyWallet", () => ({
   PasskeyAmbiguousError: class extends Error {
@@ -580,4 +581,28 @@ describe("VAULTORA Phase 1 app", () => {
       addBackupPasskey.mockReset();
     }
   }, 15000);
+});
+
+describe("Relay is the default route on the Relay site", () => {
+  beforeEach(() => {
+    vi.stubGlobal("indexedDB", fakeIndexedDB);
+    resetFakeIdb();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("renders Relay on an empty hash instead of the vault setup screen", async () => {
+    window.location.hash = "";
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: /Send a document only its recipient can open\./i })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Set up your vault" })).toBeNull();
+  });
+
+  it("still renders the vault when a vault section hash is used", async () => {
+    window.location.hash = "#overview";
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Set up your vault" })).toBeTruthy();
+  });
 });
