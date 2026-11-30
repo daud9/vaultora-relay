@@ -64,7 +64,7 @@ import {
 import type { RecipientCard, RelayRecipient } from "./recipients";
 import { createRelayStorage, readStoredEnvelopeBytes } from "./storage";
 import type { RelayDocumentMetadata, RelayStorage } from "./storage";
-import { documentStatus, receiveRelayDocument, revokeRelayDocument, sendRelayDocument } from "./flow";
+import { documentStatus, isVerifiedRelayRecipient, parseExpiryDays, receiveRelayDocument, revokeRelayDocument, sendRelayDocument } from "./flow";
 import {
   relayWalletFromLocal,
   relayWalletFromQorex,
@@ -361,8 +361,12 @@ export default function RelayApp() {
     await run("send", async () => {
       if (!wallet) throw new Error("Connect or create a wallet first.");
       if (!sendRecipient) throw new Error("Choose a recipient.");
-      if (sendRecipient.status === "unverified") {
-        throw new Error("This recipient is Unverified. Verify their card against the chain registry first.");
+      if (!isVerifiedRelayRecipient(sendRecipient.status)) {
+        throw new Error(
+          sendRecipient.status === "imported"
+            ? "This recipient was imported but never verified. Verify their card against the chain registry first."
+            : "This recipient is Unverified. Verify their card against the chain registry first.",
+        );
       }
       if (!sendFile) throw new Error("Choose a file.");
       // The local wallet's email verification is real now: the send
@@ -377,7 +381,8 @@ export default function RelayApp() {
         }
       }
       const bytes = new Uint8Array(await sendFile.arrayBuffer());
-      const expiresAtMs = expiryDays ? Date.now() + Number(expiryDays) * 24 * 60 * 60 * 1000 : undefined;
+      const expiryDaysValue = parseExpiryDays(expiryDays);
+      const expiresAtMs = expiryDaysValue ? Date.now() + expiryDaysValue * 24 * 60 * 60 * 1000 : undefined;
       const { doc } = await sendRelayDocument({
         file: { name: sendFile.name, type: sendFile.type, bytes },
         senderAddress: wallet.address,
@@ -396,8 +401,8 @@ export default function RelayApp() {
     });
   }
 
-  // ---- receive / verify ----
-  const [receiveResult, setReceiveResult] = useState<{ name: string; url: string } | null>(null);
+  // ---- receive / verify / revoke ----
+  const [receiveResult, setReceiveResult] = useState<{ docId: string; name: string; url: string } | null>(null);
   async function receiveDocument(doc: RelayDocumentMetadata): Promise<void> {
     await run(`receive-${doc.docId}`, async () => {
       const material = getUnlockedRelayLocalWallet();
@@ -406,8 +411,19 @@ export default function RelayApp() {
       const keys = sealKeysFromSeedBytes(seed);
       const out = await receiveRelayDocument({ doc, storage, keys });
       const url = URL.createObjectURL(new Blob([out.bytes as BlobPart], { type: out.fileType }));
-      setReceiveResult({ name: out.fileName, url });
+      setReceiveResult({ docId: doc.docId, name: out.fileName, url });
       setNotice(`Verified. The commitment matches the stored ciphertext. Decrypted ${out.fileName} locally.`);
+    });
+  }
+  /** Sender-only revocation. Enforces the off-chain metadata state now;
+   * on-chain revocation follows once the registry is deployed and the
+   * wallet can submit — the stored event says so, and the notice does
+   * not claim otherwise. */
+  async function revokeDocument(doc: RelayDocumentMetadata): Promise<void> {
+    await run(`revoke-${doc.docId}`, async () => {
+      await revokeRelayDocument({ doc, storage, senderAddress: wallet?.address ?? "" });
+      await refreshDocs();
+      setNotice("Document revoked on this device. On-chain revocation follows once the registry is deployed.");
     });
   }
   const [verifyDocId, setVerifyDocId] = useState("");
@@ -768,6 +784,13 @@ export default function RelayApp() {
                       {d.onChain.txHash && (
                         <a href={explorerTxUrl(d.onChain.txHash)} target="_blank" rel="noreferrer">View transaction</a>
                       )}
+                      {wallet && d.senderAddress.toLowerCase() === wallet.address.toLowerCase() && !d.revoked && (
+                        <div className="relay-list__actions">
+                          <RelayButton variant="ghost" disabled={busy !== ""} onClick={() => void revokeDocument(d)}>
+                            Revoke
+                          </RelayButton>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -876,16 +899,14 @@ export default function RelayApp() {
                         <RelayButton disabled={busy !== ""} onClick={() => void receiveDocument(d)}>
                           {busy === `receive-${d.docId}` ? "Verifying…" : "Verify and decrypt"}
                         </RelayButton>
-                        <RelayButton variant="ghost" disabled={busy !== "" || d.revoked}
-                          onClick={() => void run(`revoke-${d.docId}`, async () => {
-                            await revokeRelayDocument({ doc: d, storage, senderAddress: wallet?.address ?? "" });
-                            await refreshDocs();
-                            setNotice("Document revoked.");
-                          })}>
+                        <RelayButton variant="ghost"
+                          disabled={busy !== "" || d.revoked || wallet?.address.toLowerCase() !== d.senderAddress.toLowerCase()}
+                          title={wallet?.address.toLowerCase() === d.senderAddress.toLowerCase() ? undefined : "Only the sender can revoke this document."}
+                          onClick={() => void revokeDocument(d)}>
                           Revoke
                         </RelayButton>
                       </div>
-                      {receiveResult && (
+                      {receiveResult && receiveResult.docId === d.docId && (
                         <a href={receiveResult.url} download={receiveResult.name}>
                           Download {receiveResult.name}
                         </a>

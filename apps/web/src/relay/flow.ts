@@ -6,12 +6,13 @@
  *    AAD binds doc id + recipient fingerprint).
  * 3. Only the ciphertext envelope is uploaded to storage.
  * 4. A metadata record is stored with the SHA-256 commitment. On-chain
- *    registration is recorded honestly as `pending-wallet-support`: QoreX
- *    0.3.x cannot submit an EVM transaction from a website, so no
- *    RelayRegistry transaction is attempted or faked. When QoreX ships
- *    eth_sendTransaction support (or the owner registers manually with
- *    `cast send`, see docs/RELAY_PHASE0.md), the record is updated with
- *    the real tx hash.
+ *    registration is recorded honestly: `not-attempted` while the
+ *    registry is undeployed, `pending-wallet-support` while no wallet
+ *    has been observed to submit an EVM transaction. No RelayRegistry
+ *    transaction is attempted or faked here — registration happens
+ *    through the QoreX path in `qorex.ts` once a wallet proves it can
+ *    submit (see docs/RELAY_PHASE0.md), and the record is updated with
+ *    the real tx hash only after a receipt is verified.
  * 5. Bob retrieves the envelope, verifies the commitment against the
  *    stored bytes, then decrypts locally. Any mismatch refuses to show
  *    the file.
@@ -22,8 +23,50 @@ import {
   sealDocumentForRecipient,
 } from "./qoreseal";
 import type { SealKeyPair } from "./qoreseal";
-import type { RelayRecipient } from "./recipients";
+import type { RelayRecipient, RecipientStatus } from "./recipients";
 import type { RelayDocumentMetadata, RelayStorage } from "./storage";
+
+/** Recipient states a document may be sealed for. Anything else (an
+ * `imported` card that was never verified, or `unverified`) must not
+ * receive a document: a typed address alone is never proof of
+ * ownership of the encryption key. */
+export const VERIFIED_RECIPIENT_STATUSES: readonly RecipientStatus[] = [
+  "signature-verified",
+  "on-chain-registered",
+];
+
+export function isVerifiedRelayRecipient(status: RecipientStatus): boolean {
+  return (VERIFIED_RECIPIENT_STATUSES as readonly string[]).includes(status);
+}
+
+/** Expiry is 1–365 whole days (the contract's own bound). Returns
+ * undefined for "no expiry". Throws on anything else — including
+ * non-numeric, fractional, zero, negative, or out-of-range input —
+ * so a bad value can never produce a NaN expiry date downstream. */
+export function parseExpiryDays(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (trimmed === "") return undefined;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error("Expiry must be a whole number of days between 1 and 365.");
+  }
+  const days = Number(trimmed);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
+    throw new Error("Expiry must be a whole number of days between 1 and 365.");
+  }
+  return days;
+}
+
+/** Validate an absolute expiry timestamp the same way: in the future,
+ * no more than 365 days out. */
+export function validateExpiresAtMs(expiresAtMs: number | undefined, nowMs: number): void {
+  if (expiresAtMs === undefined) return;
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+    throw new Error("Expiry must be in the future.");
+  }
+  if (expiresAtMs > nowMs + 365 * 24 * 60 * 60 * 1000) {
+    throw new Error("Expiry must be no more than 365 days out.");
+  }
+}
 
 export interface SendDocumentArgs {
   file: { name: string; type: string; bytes: Uint8Array };
@@ -40,9 +83,18 @@ export interface SendDocumentResult {
 }
 
 export async function sendRelayDocument(args: SendDocumentArgs): Promise<SendDocumentResult> {
+  if (!isVerifiedRelayRecipient(args.recipient.status)) {
+    throw new Error(
+      args.recipient.status === "imported"
+        ? "This recipient was imported but never verified. Verify their card against the chain registry first."
+        : "This recipient is Unverified. Verify their card against the chain registry first.",
+    );
+  }
   if (!args.recipient.recipient.mlkemPublicKey?.length) {
     throw new Error("This recipient has no usable public encryption key. Verify their recipient card first.");
   }
+  const nowMs = args.nowMs ?? Date.now();
+  validateExpiresAtMs(args.expiresAtMs, nowMs);
   const docId = globalThis.crypto.randomUUID
     ? globalThis.crypto.randomUUID()
     : `relay-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
@@ -53,7 +105,7 @@ export async function sendRelayDocument(args: SendDocumentArgs): Promise<SendDoc
     plaintext: args.file.bytes,
   });
   const commitment = await envelopeCommitment(envelope);
-  const now = new Date(args.nowMs ?? Date.now()).toISOString();
+  const now = new Date(nowMs).toISOString();
   const doc: RelayDocumentMetadata = {
     docId,
     fileName: args.file.name,
@@ -74,7 +126,7 @@ export async function sendRelayDocument(args: SendDocumentArgs): Promise<SendDoc
       registryAddress: RELAY_REGISTRY_ADDRESS || null,
       txHash: null,
       note: RELAY_REGISTRY_ADDRESS
-        ? "RelayRegistry is deployed, but QoreX 0.3.x cannot submit an EVM transaction from a website, so registration is pending wallet support. Register manually with `cast send` (see docs/RELAY_PHASE0.md)."
+        ? "RelayRegistry is deployed, but registration needs a QoreX wallet observed to submit an EVM transaction. No transaction was attempted or faked."
         : "RelayRegistry is not deployed yet. No transaction was attempted or faked.",
     },
     events: [

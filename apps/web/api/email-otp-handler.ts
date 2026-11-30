@@ -14,24 +14,25 @@
  * Flow (the frontend implements against exactly this contract):
  *  - `send` / `resend` `{ action, identity, email }` — validates the
  *    wallet identity and email, generates a fresh 6-digit code, emails
- *    it via the configured provider, and stores ONLY its SHA-256 hash
- *    plus metadata. `resend` always issues a NEW code; the old one dies.
+ *    it via the configured provider, and stores ONLY its salted SHA-256
+ *    hash plus metadata. `resend` always issues a NEW code; the old one dies.
  *    A new send for a different email replaces the record.
  *    `identity` is a Stellar contract id (`C…`) or a Relay wallet
  *    address (`0x…` EVM or `qor1…` QoreChain); the legacy `contractId`
  *    field is accepted as an alias. EVM addresses are lowercased before
  *    they are used as the store key, so the same wallet always maps to
  *    one record regardless of checksum casing.
- *  - `verify` `{ action, identity, email, code }` — compares
- *    SHA-256(code) with `timingSafeEqual` against the stored hash.
- *    Success deletes the code (single-use) and marks the wallet
+ *  - `verify` `{ action, identity, email, code }` — compares the salted
+ *    SHA-256(code) with a constant-time comparison against the stored
+ *    hash. Success deletes the code (single-use) and marks the wallet
  *    verified. Wrong codes count down 5 attempts, then the code is
  *    invalidated. Expired codes are deleted.
  *  - `status` `{ action, identity }` — reports the verification state.
  *    Never includes a code or a hash.
  *
  * Security controls (all enforced server-side):
- *  - Only the SHA-256 hex hash of the code is stored; the plaintext code
+ *  - Only the salted SHA-256 hex hash of the code is stored (per-code
+ *    random 16-byte salt, stored with the record); the plaintext code
  *    is never stored, logged, or returned in any response.
  *  - Code TTL 5 minutes; 5 wrong attempts then lockout; resend
  *    cooldown 60 seconds; max 5 sends per wallet+email per hour.
@@ -119,8 +120,12 @@ export function parseOtpIdentity(value: unknown): ParsedOtpIdentity | null {
 /** One OTP record per OTP identity (Stellar contract id or Relay wallet address). */
 export interface OtpRecord {
   email: string;
-  /** SHA-256 hex of the code. Empty once the code is used / invalidated. */
+  /** Salted SHA-256 hex of the code (SHA-256 of salt bytes || code).
+   * Empty once the code is used / invalidated. */
   codeHash: string;
+  /** Per-code random salt (16 bytes, hex) for `codeHash`. Empty only on
+   * records written before salting existed — those can never verify. */
+  codeSalt: string;
   createdAt: number;
   expiresAt: number;
   /** Wrong-code attempts against the current code. */
@@ -219,30 +224,56 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** SHA-256 hex of a code. Only hashes are stored or compared. */
-export async function hashCode(code: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+/** Per-code random salt (16 bytes, hex) for `hashCode`. */
+export async function generateCodeSalt(): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  return bytesToHex(salt);
+}
+
+/**
+ * Salted SHA-256 hex of a code: SHA-256(salt bytes || code bytes).
+ * Only salted hashes are stored or compared, so a leaked record cannot
+ * be brute-forced offline by hashing the 1M possible codes alone —
+ * the attacker must also guess the 128-bit salt. Throws on a malformed
+ * salt; callers that must fail closed should use `codeMatches`.
+ */
+export async function hashCode(code: string, saltHex: string): Promise<string> {
+  const salt = hexToBytes(saltHex);
+  if (!salt || salt.length !== 16) throw new Error("Invalid code salt.");
+  const codeBytes = new TextEncoder().encode(code);
+  const input = new Uint8Array(salt.length + codeBytes.length);
+  input.set(salt, 0);
+  input.set(codeBytes, salt.length);
+  const digest = await crypto.subtle.digest("SHA-256", input);
   return bytesToHex(new Uint8Array(digest));
 }
 
 function hexToBytes(hex: string): Uint8Array | null {
-  if (!/^[0-9a-f]{64}$/.test(hex)) return null;
-  const bytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i += 1) {
+  if (!/^[0-9a-f]+$/.test(hex) || hex.length % 2 !== 0) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
     bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return bytes;
 }
 
 /**
- * Constant-time comparison of a candidate code against a stored hash:
- * the SHA-256 digests are compared byte-by-byte with an accumulated XOR
- * so the result does not leak how many leading bytes matched.
+ * Constant-time comparison of a candidate code against a stored salted
+ * hash: the SHA-256 digests are compared byte-by-byte with an
+ * accumulated XOR so the result does not leak how many leading bytes
+ * matched. Returns false (never throws) on a malformed hash or salt —
+ * a record without a valid salt can never verify.
  */
-export async function codeMatches(code: string, storedHash: string): Promise<boolean> {
+export async function codeMatches(code: string, storedHash: string, saltHex: string): Promise<boolean> {
   const expected = hexToBytes(storedHash);
-  if (!expected) return false;
-  const actual = hexToBytes(await hashCode(code));
+  if (!expected || expected.length !== 32) return false;
+  let actual: Uint8Array | null;
+  try {
+    actual = hexToBytes(await hashCode(code, saltHex));
+  } catch {
+    return false;
+  }
   if (!actual || actual.length !== expected.length) return false;
   let diff = 0;
   for (let i = 0; i < expected.length; i += 1) {
@@ -399,9 +430,11 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
       throw new OtpFailure(502, "email_send_failed", detail);
     }
 
+    const codeSalt = await generateCodeSalt();
     const record: OtpRecord = {
       email,
-      codeHash: await hashCode(code),
+      codeHash: await hashCode(code, codeSalt),
+      codeSalt,
       createdAt: startedAt,
       expiresAt: startedAt + CODE_TTL_MS,
       attempts: 0,
@@ -467,7 +500,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
       throw new OtpFailure(400, "code_expired", "That code has expired. Request a new code.");
     }
 
-    if (await codeMatches(code, record.codeHash)) {
+    if (await codeMatches(code, record.codeHash, record.codeSalt)) {
       const verifiedAt = now();
       // Single-use: the code hash is cleared and the wallet is marked
       // verified. The record is kept so `status` can report the

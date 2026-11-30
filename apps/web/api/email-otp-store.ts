@@ -2,9 +2,9 @@
  * OTP record storage for the VAULTORA email verification backend
  * (`POST /api/email-otp`, see `email-otp-handler.ts`).
  *
- * One record per wallet contract id. Only the SHA-256 hash of the code is
- * ever stored — never the plaintext code, and no code or hash is ever
- * returned in a response or written to a log.
+ * One record per wallet contract id. Only the salted SHA-256 hash of
+ * the code is ever stored — never the plaintext code, and no code or
+ * hash is ever returned in a response or written to a log.
  *
  * Two implementations:
  *  - `InMemoryOtpStore`: dev / local only. Serverless function instances
@@ -82,10 +82,13 @@ function otpKey(contractId: string): string {
 /**
  * Upstash Redis store over the plain REST API (no SDK).
  *  - GET  {url}/get/{key}              -> { result: string | null }
- *  - GET  {url}/set/{key}/{value}?EX=n -> { result: "OK" }
  *  - GET  {url}/del/{key}              -> { result: number }
- * Auth is a Bearer token. TTL is the code's remaining lifetime (plus a
- * small grace), or 24h for a verified record.
+ *  - POST {url} with JSON body ["SET", key, value, "EX", n] -> { result: "OK" }
+ * Writes go in the POST body (the documented "POST command in body"
+ * form), never in a GET URL: the record contains the recipient's email
+ * and the code hash, and URLs are loggable by intermediaries. Auth is a
+ * Bearer token. TTL is the code's remaining lifetime (plus a small
+ * grace), or 24h for a verified record.
  */
 export class UpstashRedisOtpStore implements OtpStore {
   readonly persistent = true;
@@ -102,6 +105,24 @@ export class UpstashRedisOtpStore implements OtpStore {
   private async call(path: string): Promise<unknown> {
     const res = await fetch(`${this.baseUrl}${path}`, {
       headers: { Authorization: `Bearer ${this.token}` },
+    });
+    if (!res.ok) {
+      throw new Error(`Upstash request failed with status ${res.status}`);
+    }
+    return (await res.json()) as unknown;
+  }
+
+  /** POST a whole Redis command as a JSON array in the request body
+   * (Upstash REST "POST command in body" form). Used for writes so the
+   * value never appears in a URL. */
+  private async callCommand(command: unknown[]): Promise<unknown> {
+    const res = await fetch(this.baseUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(command),
     });
     if (!res.ok) {
       throw new Error(`Upstash request failed with status ${res.status}`);
@@ -128,8 +149,13 @@ export class UpstashRedisOtpStore implements OtpStore {
           60,
           Math.ceil((record.expiresAt - this.now()) / 1000) + 60,
         );
-    const value = encodeURIComponent(JSON.stringify(record));
-    await this.call(`/set/${encodeURIComponent(otpKey(contractId))}/${value}?EX=${ttlSeconds}`);
+    await this.callCommand([
+      "SET",
+      otpKey(contractId),
+      JSON.stringify(record),
+      "EX",
+      String(ttlSeconds),
+    ]);
   }
 
   async delete(contractId: string): Promise<void> {

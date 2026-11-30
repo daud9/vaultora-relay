@@ -45,6 +45,18 @@ export interface RelayEmail {
   html: string;
 }
 
+/** Escape a value interpolated into an HTML email body. File names,
+ * addresses and event text are attacker-controllable, so nothing goes
+ * into `html` unescaped; the plain-text body keeps the raw value. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /**
  * Relay "document received" notification. Contains only the doc id, sender
  * address, file name and expiry — never the document, never a key, never a
@@ -71,9 +83,9 @@ export function buildRelayDocumentReceivedEmail(args: {
     `If you were not expecting this document, do not open it.\n`;
   const html =
     `<p>You received an encrypted document via VAULTORA Relay.</p>` +
-    `<p>From: <code>${args.senderAddress}</code><br>File: ${args.fileName}<br>Document ID: <code>${args.docId}</code>` +
-    (args.expiresAt ? `<br>Expires: ${args.expiresAt}` : ``) +
-    `</p><p><a href="${link}">Open it in Relay to verify and decrypt it</a></p>` +
+    `<p>From: <code>${escapeHtml(args.senderAddress)}</code><br>File: ${escapeHtml(args.fileName)}<br>Document ID: <code>${escapeHtml(args.docId)}</code>` +
+    (args.expiresAt ? `<br>Expires: ${escapeHtml(args.expiresAt)}` : ``) +
+    `</p><p><a href="${escapeHtml(link)}">Open it in Relay to verify and decrypt it</a></p>` +
     `<p>The document was encrypted for you before upload. Only you can decrypt it. ` +
     `If you were not expecting this document, do not open it.</p>`;
   return { from: args.from ?? DEFAULT_FROM_EMAIL, to: args.email, subject, text, html };
@@ -95,8 +107,8 @@ export function buildRelaySecurityEmail(args: {
     `If this was not you, lock your Relay wallet from that page and contact support. ` +
     `This email contains no keys or recovery codes.\n`;
   const html =
-    `<p>VAULTORA Relay security notice.</p><p>Event: <strong>${args.event}</strong><br>${args.detail}</p>` +
-    `<p><a href="${link}">Review your Relay security settings</a></p>` +
+    `<p>VAULTORA Relay security notice.</p><p>Event: <strong>${escapeHtml(args.event)}</strong><br>${escapeHtml(args.detail)}</p>` +
+    `<p><a href="${escapeHtml(link)}">Review your Relay security settings</a></p>` +
     `<p>If this was not you, lock your Relay wallet from that page. ` +
     `This email contains no keys or recovery codes.</p>`;
   return { from: args.from ?? DEFAULT_FROM_EMAIL, to: args.email, subject, text, html };
@@ -131,9 +143,9 @@ export function buildVerificationEmail(
     `or secrets. Keep your passkey and your recovery backup safe.`;
   const html =
     `<p>Your VAULTORA verification code is:</p>` +
-    `<p style="font-size: 28px; font-weight: bold; letter-spacing: 4px;">${code}</p>` +
+    `<p style="font-size: 28px; font-weight: bold; letter-spacing: 4px;">${escapeHtml(code)}</p>` +
     `<p>It is valid for 5 minutes.</p>` +
-    `<p>Wallet: <code>${contractId}</code></p>` +
+    `<p>Wallet: <code>${escapeHtml(contractId)}</code></p>` +
     `<p>Never share this code with anyone. VAULTORA will never ask you for it.</p>` +
     `<p>If you did not request this code, you can safely ignore this email.</p>` +
     `<p>This email alone cannot restore your wallet, and it contains no keys or secrets. ` +

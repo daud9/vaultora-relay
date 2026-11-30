@@ -14,7 +14,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CODE_TTL_MS,
   RESEND_COOLDOWN_MS,
+  codeMatches,
   createEmailOtpHandler,
+  generateCodeSalt,
   hashCode,
 } from "./email-otp-handler";
 import type { EmailOtpRequest, EmailOtpResponse } from "./email-otp-handler";
@@ -142,14 +144,15 @@ describe("email OTP: send", () => {
     ).toBe(RESEND_COOLDOWN_MS);
     // The plaintext code is nowhere in the response.
     expect(JSON.stringify(body)).not.toContain(h.provider.lastCode);
-    // Provider got a 6-digit code; the store holds only its SHA-256 hash.
+    // Provider got a 6-digit code; the store holds only its salted SHA-256 hash.
     expect(h.provider.sent).toHaveLength(1);
     expect(h.provider.lastCode).toMatch(/^[0-9]{6}$/);
     const record = await h.store.get(CONTRACT_ID);
     expect(record).not.toBeNull();
     expect(record?.email).toBe(EMAIL);
-    expect(record?.codeHash).toBe(await hashCode(h.provider.lastCode));
+    expect(record?.codeHash).toBe(await hashCode(h.provider.lastCode, record?.codeSalt ?? ""));
     expect(record?.codeHash).not.toBe(h.provider.lastCode);
+    expect(record?.codeSalt).toMatch(/^[0-9a-f]{32}$/);
     expect(record?.attempts).toBe(0);
     expect(record?.verified).toBe(false);
   });
@@ -229,7 +232,7 @@ describe("email OTP: send", () => {
     expect(status).toBe(200);
     const record = await h.store.get(CONTRACT_ID);
     expect(record?.email).toBe("other@example.com");
-    expect(record?.codeHash).toBe(await hashCode(h.provider.lastCode));
+    expect(record?.codeHash).toBe(await hashCode(h.provider.lastCode, record?.codeSalt ?? ""));
     expect(h.provider.lastCode).not.toBe(firstCode);
   });
 });
@@ -305,16 +308,16 @@ describe("email OTP: Relay wallet identity", () => {
 });
 
 describe("email OTP: store env fallback", () => {
-  function stubFetch(urls: string[]) {
-    return vi.fn(async (url: string) => {
-      urls.push(url);
+  function stubFetch(calls: { url: string; method?: string; body?: string }[]) {
+    return vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      calls.push({ url, method: init?.method, body: init?.body });
       return { ok: true, json: async () => ({ result: "OK" }) };
     }) as unknown as typeof fetch;
   }
 
   it("uses the KV pair when the UPSTASH pair is absent", async () => {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", stubFetch(urls));
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", stubFetch(calls));
     try {
       const store = createOtpStore({
         KV_REST_API_URL: "https://kv.example",
@@ -324,6 +327,7 @@ describe("email OTP: store env fallback", () => {
       await store.set(RELAY_EVM_LOWER, {
         email: EMAIL,
         codeHash: "a".repeat(64),
+        codeSalt: "b".repeat(32),
         createdAt: BASE_NOW,
         expiresAt: BASE_NOW + CODE_TTL_MS,
         attempts: 0,
@@ -333,15 +337,25 @@ describe("email OTP: store env fallback", () => {
         verified: false,
         verifiedAt: null,
       });
-      expect(urls[0]?.startsWith("https://kv.example/set/")).toBe(true);
+      // The write goes in a POST body (Upstash "POST command in body"
+      // form), never in a GET URL: the record holds the email + code hash.
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.url).toBe("https://kv.example");
+      expect(calls[0]?.method).toBe("POST");
+      const command = JSON.parse(calls[0]?.body ?? "[]") as unknown[];
+      expect(command[0]).toBe("SET");
+      expect(command[1]).toBe(`vaultora:email-otp:${RELAY_EVM_LOWER}`);
+      expect(command[2] as string).toContain(EMAIL);
+      expect(command[3]).toBe("EX");
+      expect(Number(command[4])).toBeGreaterThan(0);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
   it("prefers the UPSTASH pair when both pairs are set", async () => {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", stubFetch(urls));
+    const calls: { url: string; method?: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", stubFetch(calls));
     try {
       const store = createOtpStore({
         UPSTASH_REDIS_REST_URL: "https://upstash.example",
@@ -351,7 +365,7 @@ describe("email OTP: store env fallback", () => {
       });
       expect(store.persistent).toBe(true);
       await store.delete(RELAY_EVM_LOWER);
-      expect(urls[0]?.startsWith("https://upstash.example/del/")).toBe(true);
+      expect(calls[0]?.url?.startsWith("https://upstash.example/del/")).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -361,6 +375,46 @@ describe("email OTP: store env fallback", () => {
     expect(createOtpStore({ KV_REST_API_URL: "https://kv.example" }).persistent).toBe(false);
     expect(createOtpStore({ UPSTASH_REDIS_REST_TOKEN: "token" }).persistent).toBe(false);
     expect(createOtpStore({}).persistent).toBe(false);
+  });
+});
+
+describe("email OTP: salted code hash", () => {
+  it("the same code hashes differently under different salts", async () => {
+    const saltA = await generateCodeSalt();
+    const saltB = await generateCodeSalt();
+    expect(saltA).toMatch(/^[0-9a-f]{32}$/);
+    expect(saltB).toMatch(/^[0-9a-f]{32}$/);
+    expect(saltA).not.toBe(saltB);
+    expect(await hashCode("123456", saltA)).not.toBe(await hashCode("123456", saltB));
+  });
+
+  it("codeMatches needs the right code AND the right salt", async () => {
+    const salt = await generateCodeSalt();
+    const hash = await hashCode("123456", salt);
+    expect(await codeMatches("123456", hash, salt)).toBe(true);
+    expect(await codeMatches("123457", hash, salt)).toBe(false);
+    expect(await codeMatches("123456", hash, await generateCodeSalt())).toBe(false);
+    expect(await codeMatches("123456", hash, "")).toBe(false);
+    expect(await codeMatches("123456", "not-a-hash", salt)).toBe(false);
+    await expect(hashCode("123456", "zz")).rejects.toThrow("Invalid code salt.");
+  });
+
+  it("a record without a salt can never verify (fail closed)", async () => {
+    const h = makeHarness();
+    await h.call({ action: "send", contractId: CONTRACT_ID, email: EMAIL });
+    const code = h.provider.lastCode;
+    // Simulate a pre-salting record: strip the salt.
+    const record = await h.store.get(CONTRACT_ID);
+    expect(record).not.toBeNull();
+    await h.store.set(CONTRACT_ID, { ...record!, codeSalt: "" });
+    const { status, body } = await h.call({
+      action: "verify",
+      contractId: CONTRACT_ID,
+      email: EMAIL,
+      code,
+    });
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ success: false });
   });
 });
 

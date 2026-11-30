@@ -8,6 +8,7 @@ import { IndexedDbRelayStorage, readStoredEnvelopeBytes } from "./storage";
 import type { RelayDocumentMetadata } from "./storage";
 import { newSealKeys, publicRecipientOf, recipientFingerprint } from "./qoreseal";
 import { receiveRelayDocument, revokeRelayDocument, sendRelayDocument } from "./flow";
+import { isVerifiedRelayRecipient, parseExpiryDays, validateExpiresAtMs } from "./flow";
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -193,5 +194,81 @@ describe("Alice-to-Bob flow", () => {
       storage,
     });
     await expect(receiveRelayDocument({ doc, storage, keys: mallory })).rejects.toThrow();
+  });
+
+  it("refuses to seal for imported or unverified recipients", async () => {
+    const storage = new IndexedDbRelayStorage();
+    const bob = newSealKeys();
+    const recipient = publicRecipientOf(bob);
+    const fingerprint = await recipientFingerprint(recipient);
+    const base = {
+      id: "r1",
+      displayName: "Bob",
+      address: "qor1bob",
+      card: null,
+      recipient,
+      fingerprint,
+      statusDetail: "test",
+      addedAt: new Date().toISOString(),
+      kemRegisteredOnChain: true,
+    };
+    const file = { name: "hello.txt", type: "text/plain", bytes: new TextEncoder().encode("hi") };
+    for (const status of ["imported", "unverified"] as const) {
+      await expect(
+        sendRelayDocument({ file, senderAddress: "0xalice", recipient: { ...base, status }, storage }),
+      ).rejects.toThrow(/verify/i);
+    }
+    // Both verified states are allowed through.
+    expect(isVerifiedRelayRecipient("signature-verified")).toBe(true);
+    expect(isVerifiedRelayRecipient("on-chain-registered")).toBe(true);
+    expect(isVerifiedRelayRecipient("imported")).toBe(false);
+    expect(isVerifiedRelayRecipient("unverified")).toBe(false);
+    const { doc } = await sendRelayDocument({
+      file,
+      senderAddress: "0xalice",
+      recipient: { ...base, status: "signature-verified" as const },
+      storage,
+    });
+    expect(doc.docId).toBeTruthy();
+  });
+
+  it("rejects invalid expiry values instead of producing a NaN date", async () => {
+    expect(parseExpiryDays("")).toBeUndefined();
+    expect(parseExpiryDays("30")).toBe(30);
+    expect(parseExpiryDays("365")).toBe(365);
+    for (const bad of ["0", "-1", "366", "1.5", "abc", "30 days"]) {
+      expect(() => parseExpiryDays(bad)).toThrow(/whole number of days between 1 and 365/);
+    }
+    const now = Date.now();
+    expect(() => validateExpiresAtMs(now - 1000, now)).toThrow(/in the future/);
+    expect(() => validateExpiresAtMs(now + 366 * 24 * 60 * 60 * 1000, now)).toThrow(/no more than 365 days/);
+    expect(() => validateExpiresAtMs(Number.NaN, now)).toThrow(/in the future/);
+    expect(() => validateExpiresAtMs(now + 60_000, now)).not.toThrow();
+    expect(() => validateExpiresAtMs(undefined, now)).not.toThrow();
+
+    // The flow itself enforces the same bounds on an absolute expiry.
+    const storage = new IndexedDbRelayStorage();
+    const bob = newSealKeys();
+    const recipient = publicRecipientOf(bob);
+    const fingerprint = await recipientFingerprint(recipient);
+    const relayRecipient = {
+      id: "r1",
+      displayName: "Bob",
+      address: "qor1bob",
+      card: null,
+      recipient,
+      fingerprint,
+      status: "on-chain-registered" as const,
+      statusDetail: "test",
+      addedAt: new Date().toISOString(),
+      kemRegisteredOnChain: true,
+    };
+    const file = { name: "hello.txt", type: "text/plain", bytes: new TextEncoder().encode("hi") };
+    await expect(
+      sendRelayDocument({ file, senderAddress: "0xalice", recipient: relayRecipient, storage, expiresAtMs: now - 1000, nowMs: now }),
+    ).rejects.toThrow(/in the future/);
+    await expect(
+      sendRelayDocument({ file, senderAddress: "0xalice", recipient: relayRecipient, storage, expiresAtMs: now + 400 * 24 * 60 * 60 * 1000, nowMs: now }),
+    ).rejects.toThrow(/no more than 365 days/);
   });
 });
