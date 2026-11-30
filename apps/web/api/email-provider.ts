@@ -9,7 +9,7 @@
  * 503 `email_not_configured` and stores nothing.
  *
  * Email content (`buildVerificationEmail`, pure and unit-testable):
- *  - the 6-digit code, valid for 10 minutes
+ *  - the 6-digit code, valid for 5 minutes
  *  - the wallet's public contract address (a `C…` address is public
  *    information, safe to include)
  *  - "Never share this code" / "If you did not request this, ignore it"
@@ -123,7 +123,7 @@ export function buildVerificationEmail(
   const subject = VERIFICATION_EMAIL_SUBJECT;
   const text =
     `Your VAULTORA verification code is: ${code}\n\n` +
-    `It is valid for 10 minutes.\n\n` +
+    `It is valid for 5 minutes.\n\n` +
     `Wallet: ${contractId}\n\n` +
     `Never share this code with anyone. VAULTORA will never ask you for it.\n` +
     `If you did not request this code, you can safely ignore this email.\n\n` +
@@ -132,7 +132,7 @@ export function buildVerificationEmail(
   const html =
     `<p>Your VAULTORA verification code is:</p>` +
     `<p style="font-size: 28px; font-weight: bold; letter-spacing: 4px;">${code}</p>` +
-    `<p>It is valid for 10 minutes.</p>` +
+    `<p>It is valid for 5 minutes.</p>` +
     `<p>Wallet: <code>${contractId}</code></p>` +
     `<p>Never share this code with anyone. VAULTORA will never ask you for it.</p>` +
     `<p>If you did not request this code, you can safely ignore this email.</p>` +

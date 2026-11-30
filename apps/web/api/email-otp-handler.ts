@@ -12,29 +12,36 @@
  * DOM lib and exist in the Vercel Node runtime and in vitest/jsdom.
  *
  * Flow (the frontend implements against exactly this contract):
- *  - `send` / `resend` `{ action, contractId, email }` — validates the
- *    wallet id and email, generates a fresh 6-digit code, emails it via
- *    the configured provider, and stores ONLY its SHA-256 hash plus
- *    metadata. `resend` always issues a NEW code; the old one dies.
+ *  - `send` / `resend` `{ action, identity, email }` — validates the
+ *    wallet identity and email, generates a fresh 6-digit code, emails
+ *    it via the configured provider, and stores ONLY its SHA-256 hash
+ *    plus metadata. `resend` always issues a NEW code; the old one dies.
  *    A new send for a different email replaces the record.
- *  - `verify` `{ action, contractId, email, code }` — compares
+ *    `identity` is a Stellar contract id (`C…`) or a Relay wallet
+ *    address (`0x…` EVM or `qor1…` QoreChain); the legacy `contractId`
+ *    field is accepted as an alias. EVM addresses are lowercased before
+ *    they are used as the store key, so the same wallet always maps to
+ *    one record regardless of checksum casing.
+ *  - `verify` `{ action, identity, email, code }` — compares
  *    SHA-256(code) with `timingSafeEqual` against the stored hash.
  *    Success deletes the code (single-use) and marks the wallet
  *    verified. Wrong codes count down 5 attempts, then the code is
  *    invalidated. Expired codes are deleted.
- *  - `status` `{ action, contractId }` — reports the verification state.
+ *  - `status` `{ action, identity }` — reports the verification state.
  *    Never includes a code or a hash.
  *
  * Security controls (all enforced server-side):
  *  - Only the SHA-256 hex hash of the code is stored; the plaintext code
  *    is never stored, logged, or returned in any response.
- *  - Code TTL 10 minutes; 5 wrong attempts then lockout; resend
+ *  - Code TTL 5 minutes; 5 wrong attempts then lockout; resend
  *    cooldown 60 seconds; max 5 sends per wallet+email per hour.
  *  - Best-effort per-IP rate limiting (20 requests / 10 minutes), the
  *    same approach as the relayer: the limit is per function instance,
  *    so it is approximate under concurrency. The per-wallet send caps
  *    are the real control and live in the (persistent) store.
- *  - 64 KB body cap. Contract ids must match `^C[A-Z0-9]{55}$`.
+ *  - 64 KB body cap. Identities must be a Stellar contract id
+ *    (`^C[A-Z0-9]{55}$`), a Relay EVM address (`^0x[0-9a-fA-F]{40}$`)
+ *    or a Relay QoreChain address (`^qor1[a-z0-9]{38}$`).
  *  - Email proves ownership only: it is never the sole recovery, and
  *    the email contains no keys or secrets.
  *
@@ -57,8 +64,8 @@ import type { OtpStore } from "./email-otp-store.js";
 // tsconfig, which does not include `@types/node`.
 declare const process: { env: Record<string, string | undefined> };
 
-/** A code is valid for 10 minutes. */
-export const CODE_TTL_MS = 10 * 60 * 1000;
+/** A code is valid for 5 minutes (Phase 1 brief). */
+export const CODE_TTL_MS = 5 * 60 * 1000;
 /** Wrong-code attempts before the code is invalidated. */
 export const MAX_ATTEMPTS = 5;
 /** Minimum wait between sends for the same wallet + email. */
@@ -73,12 +80,43 @@ export const MAX_BODY_BYTES = 65536;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
 
-const CONTRACT_ID_PATTERN = /^C[A-Z0-9]{55}$/;
+const STELLAR_CONTRACT_ID_PATTERN = /^C[A-Z0-9]{55}$/;
+const RELAY_EVM_ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
+const RELAY_COSMOS_ADDRESS_PATTERN = /^qor1[a-z0-9]{38}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CODE_PATTERN = /^[0-9]{6}$/;
 const MAX_EMAIL_LENGTH = 254;
 
-/** One OTP record per wallet contract id. */
+/**
+ * OTP identity kinds. `stellar` is the VAULTORA passkey smart-account
+ * contract id; `relay` is a Relay wallet address (EVM `0x…` or QoreChain
+ * `qor1…`). RelayApp sends its wallet address as the identity — the
+ * server previously accepted only Stellar contract ids, so every Relay
+ * code request 400d and verification could never succeed.
+ */
+export type OtpIdentityKind = "stellar" | "relay";
+
+export interface ParsedOtpIdentity {
+  kind: OtpIdentityKind;
+  /** Store key: the identity as sent, except EVM addresses are lowercased. */
+  value: string;
+}
+
+/**
+ * Parse + normalize an OTP identity. Returns null for anything that is
+ * not a Stellar contract id or a Relay wallet address. EVM addresses are
+ * lowercased so a checksummed and a lowercase form of the same wallet
+ * share one record.
+ */
+export function parseOtpIdentity(value: unknown): ParsedOtpIdentity | null {
+  if (typeof value !== "string") return null;
+  if (STELLAR_CONTRACT_ID_PATTERN.test(value)) return { kind: "stellar", value };
+  if (RELAY_EVM_ADDRESS_PATTERN.test(value)) return { kind: "relay", value: value.toLowerCase() };
+  if (RELAY_COSMOS_ADDRESS_PATTERN.test(value)) return { kind: "relay", value: value.toLowerCase() };
+  return null;
+}
+
+/** One OTP record per OTP identity (Stellar contract id or Relay wallet address). */
 export interface OtpRecord {
   email: string;
   /** SHA-256 hex of the code. Empty once the code is used / invalidated. */
@@ -143,7 +181,12 @@ class OtpFailure extends Error {
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
 export function isValidContractId(value: unknown): value is string {
-  return typeof value === "string" && CONTRACT_ID_PATTERN.test(value);
+  return typeof value === "string" && STELLAR_CONTRACT_ID_PATTERN.test(value);
+}
+
+/** True for any accepted OTP identity (Stellar contract id or Relay wallet address). */
+export function isValidOtpIdentity(value: unknown): value is string {
+  return parseOtpIdentity(value) !== null;
 }
 
 export function isValidEmail(value: unknown): value is string {
@@ -253,11 +296,21 @@ function failureBody(error: OtpFailure | string): Record<string, unknown> {
   };
 }
 
-function requireContractId(body: Record<string, unknown>): string {
-  if (!isValidContractId(body.contractId)) {
-    throw new OtpFailure(400, "invalid_request", "A valid wallet contract id is required.");
+/**
+ * Read the OTP identity from a request body. Accepts `identity` (the
+ * current field) or the legacy `contractId` alias; returns the
+ * normalized store key (EVM addresses lowercased).
+ */
+function requireOtpIdentity(body: Record<string, unknown>): string {
+  const parsed = parseOtpIdentity(body.identity ?? body.contractId);
+  if (!parsed) {
+    throw new OtpFailure(
+      400,
+      "invalid_request",
+      "A valid wallet identity is required: a Stellar contract id (C…), a Relay EVM address (0x…), or a Relay QoreChain address (qor1…).",
+    );
   }
-  return body.contractId;
+  return parsed.value;
 }
 
 function requireEmail(body: Record<string, unknown>): string {
@@ -282,7 +335,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
   async function handleSend(
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const contractId = requireContractId(body);
+    const identity = requireOtpIdentity(body);
     const email = requireEmail(body);
 
     if (!provider) {
@@ -295,7 +348,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
     }
 
     const startedAt = now();
-    const existing = await store.get(contractId);
+    const existing = await store.get(identity);
 
     // A code already waiting for this same wallet + email is gated by the
     // cooldown (both `send` and `resend` mint a fresh code). A different
@@ -340,7 +393,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
     // consume their cooldown / hourly quota or leave them waiting on a
     // code that was never sent.
     try {
-      await provider.sendVerificationCode(email, code, contractId);
+      await provider.sendVerificationCode(email, code, identity);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "The email service did not respond.";
       throw new OtpFailure(502, "email_send_failed", detail);
@@ -358,7 +411,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
       verified: false,
       verifiedAt: null,
     };
-    await store.set(contractId, record);
+    await store.set(identity, record);
     return {
       success: true,
       sent: true,
@@ -372,14 +425,14 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
   async function handleVerify(
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const contractId = requireContractId(body);
+    const identity = requireOtpIdentity(body);
     const email = requireEmail(body);
     if (typeof body.code !== "string" || !CODE_PATTERN.test(body.code)) {
       throw new OtpFailure(400, "invalid_request", "The code must be 6 digits.");
     }
     const code = body.code;
 
-    const record = await store.get(contractId);
+    const record = await store.get(identity);
     // No record, a different email, or a record whose code is already
     // gone without a lockout (e.g. consumed by a successful verify):
     // nothing is waiting for this wallet + email.
@@ -400,7 +453,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
         );
       }
       if (record && !record.codeHash && record.attempts >= MAX_ATTEMPTS) {
-        await store.delete(contractId);
+        await store.delete(identity);
       }
       throw new OtpFailure(
         400,
@@ -410,7 +463,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
     }
 
     if (now() > record.expiresAt) {
-      await store.delete(contractId);
+      await store.delete(identity);
       throw new OtpFailure(400, "code_expired", "That code has expired. Request a new code.");
     }
 
@@ -419,7 +472,7 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
       // Single-use: the code hash is cleared and the wallet is marked
       // verified. The record is kept so `status` can report the
       // verification (Upstash expires it after 24h).
-      await store.set(contractId, {
+      await store.set(identity, {
         ...record,
         codeHash: "",
         expiresAt: record.expiresAt,
@@ -434,14 +487,14 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
       // Lockout: keep the record as a tombstone (code hash cleared) so
       // further verifies answer `code_invalidated` until the old expiry
       // passes, instead of the misleading `no_code`.
-      await store.set(contractId, { ...record, codeHash: "", attempts });
+      await store.set(identity, { ...record, codeHash: "", attempts });
       throw new OtpFailure(
         400,
         "code_invalidated",
         "Too many incorrect attempts. Request a new code.",
       );
     }
-    await store.set(contractId, { ...record, attempts });
+    await store.set(identity, { ...record, attempts });
     throw new OtpFailure(400, "invalid_code", "That code is incorrect.", {
       attemptsRemaining: MAX_ATTEMPTS - attempts,
     });
@@ -450,8 +503,8 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
   async function handleStatus(
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const contractId = requireContractId(body);
-    const record = await store.get(contractId);
+    const identity = requireOtpIdentity(body);
+    const record = await store.get(identity);
     const codeSent = Boolean(record && record.codeHash && now() < record.expiresAt);
     return {
       success: true,

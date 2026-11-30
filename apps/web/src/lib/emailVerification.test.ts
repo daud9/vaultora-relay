@@ -70,7 +70,7 @@ describe("email OTP client", () => {
       "/api/email-otp",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ action: "send", contractId: "CABC", email: "you@example.com" }),
+        body: JSON.stringify({ action: "send", identity: "CABC", email: "you@example.com" }),
       }),
     );
     expect(result.expiresAt).toBe("2026-11-29T12:10:00.000Z");

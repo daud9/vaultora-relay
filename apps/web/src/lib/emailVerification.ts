@@ -132,8 +132,8 @@ export function friendlyErrorMessage(code: string): string {
   }
 }
 
-export async function requestCode(contractId: string, email: string): Promise<SendCodeResult> {
-  const payload = await postOtp("send", { contractId, email: email.trim() });
+export async function requestCode(identity: string, email: string): Promise<SendCodeResult> {
+  const payload = await postOtp("send", { identity, email: email.trim() });
   return {
     email: String(payload.email ?? email.trim()),
     sentAt: String(payload.sentAt ?? new Date().toISOString()),
@@ -142,8 +142,8 @@ export async function requestCode(contractId: string, email: string): Promise<Se
   };
 }
 
-export async function resendCode(contractId: string, email: string): Promise<SendCodeResult> {
-  const payload = await postOtp("resend", { contractId, email: email.trim() });
+export async function resendCode(identity: string, email: string): Promise<SendCodeResult> {
+  const payload = await postOtp("resend", { identity, email: email.trim() });
   return {
     email: String(payload.email ?? email.trim()),
     sentAt: String(payload.sentAt ?? new Date().toISOString()),
@@ -153,12 +153,12 @@ export async function resendCode(contractId: string, email: string): Promise<Sen
 }
 
 export async function verifyCode(
-  contractId: string,
+  identity: string,
   email: string,
   code: string,
 ): Promise<VerifyCodeResult> {
   const payload = await postOtp("verify", {
-    contractId,
+    identity,
     email: email.trim(),
     code: normalizeCode(code),
   });
@@ -168,8 +168,8 @@ export async function verifyCode(
   };
 }
 
-export async function fetchVerificationStatus(contractId: string): Promise<VerificationState> {
-  const payload = await postOtp("status", { contractId });
+export async function fetchVerificationStatus(identity: string): Promise<VerificationState> {
+  const payload = await postOtp("status", { identity });
   return {
     email: typeof payload.email === "string" ? payload.email : null,
     codeSent: payload.codeSent === true,

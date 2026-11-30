@@ -76,16 +76,20 @@ flowchart LR
    QoreChain hybrid signer; QoreChain transactions require QoreX". It can
    encrypt/decrypt and store Relay documents; it cannot submit anything
    on chain.
-2. **QoreX connection works; QoreX EVM signing does not (yet).**
-   QoreX 0.3.x answers only `eth_chainId`, `eth_accounts`,
-   `eth_requestAccounts` and `wallet_switchEthereumChain` on its EVM
-   provider. `eth_sendTransaction`, `personal_sign` and
-   `eth_signTypedData_v4` all reject with
-   "QoreX: EVM method \<name\> not yet supported". The native lane offers
+2. **QoreX connection works; QoreX EVM signing is untested until a
+   transaction succeeds.** Current QoreX builds (app 1.2.5 / extension
+   0.4.5) answer `eth_sendTransaction`, `personal_sign` and
+   `eth_signTypedData_v4` on the EVM lane — the Phase 0 claim that they
+   all reject "not yet supported" is obsolete. But a transaction is
+   admitted only with a registered ML-DSA-87 key and an authorization
+   window QoreX opens itself, and only for coin-60 accounts. Relay
+   records what the provider actually does (`evmTxSupported` is null
+   until a transaction is attempted) and claims EVM readiness only
+   after a submission succeeds. The native lane offers
    `signAndBroadcast` (the QoreChain path for Cosmos messages), but a
    RelayRegistry registration is an EVM contract call, which the native
-   lane cannot make. **So no on-chain RelayRegistry transaction can be
-   submitted from the web app today, and Phase 0 does not fake one.**
+   lane cannot make. **So no on-chain RelayRegistry transaction has
+   been submitted from the web app yet, and Phase 1 does not fake one.**
    Commitments are recorded in the Relay metadata record with status
    `pending-wallet-support` (or `not-attempted` before deployment).
 3. **PQC/KEM registration and the EVM window are wallet-managed.**
@@ -98,16 +102,21 @@ flowchart LR
    Unregistered recipients are labelled **Unverified**; sending to one is
    blocked until verification succeeds.
 4. **The contract is not deployed.** `contracts/relay-registry/` is built
-   and tested (7 Foundry tests pass). No deployer key, no funded coin-60
-   account and no EVM window exist in this VM, and QoreX cannot submit
-   the deployment from a website anyway. Deployment address: **none**.
-5. **Email OTP expiry is 10 minutes, not 5.** The spec asked for 5; the
-   existing handler (`apps/web/api/email-otp-handler.ts`,
-   `CODE_TTL_MS = 10 * 60 * 1000`) is 10 minutes and its tests assert
-   that. Phase 0 documents the difference instead of silently changing a
-   tested security parameter. Resend itself is **not configured** in this
-   environment (no `RESEND_API_KEY` present); the endpoint answers
-   `email_not_configured` (503) until Daud sets it.
+   and tested: `forge test` runs 7/7 after `forge install
+   foundry-rs/forge-std --no-commit --no-git` (verified 2026-11-30;
+   `lib/` is gitignored, so a fresh clone needs that one-liner).
+   No deployer key, no funded coin-60 account and no EVM window exist
+   in this VM. Deployment address: **none**.
+5. **Email OTP expiry is 5 minutes (Phase 1).** The handler
+   (`apps/web/api/email-otp-handler.ts`, `CODE_TTL_MS = 5 * 60 * 1000`)
+   and the email copy, UI copy and tests all use 5 minutes. The
+   endpoint also accepts a Relay wallet address (`0x…`/`qor1…`) as the
+   OTP identity, not only a Stellar contract id, and verification is
+   server-confirmed before sending is allowed. Resend itself is **not
+   configured** in this environment (no `RESEND_API_KEY` present); the
+   endpoint answers `email_not_configured` (503) until Daud sets it.
+   Without Upstash credentials the store is in-memory (see §7 of the
+   Phase 1 audit), so codes do not survive across serverless instances.
 6. **Classical key type matters.** Wallet-adapter wallets are eth-native:
    the qor1 address is the last 20 bytes of KECCAK256 of the uncompressed
    key, so recipient cards must be signed with an `eth_secp256k1`
@@ -133,7 +142,7 @@ flowchart LR
 - `apps/web/src/relay/storage.ts` — IndexedDB ciphertext-only + Supabase adapter.
 - `apps/web/src/relay/flow.ts` — Alice-to-Bob send/receive/revoke.
 - `apps/web/src/relay/RelayApp.tsx` — UI, hash-routed under `#relay`.
-- `apps/web/src/relay/*.test.ts` — 30 tests (see below).
+- `apps/web/src/relay/*.test.ts` — 50 tests (see below).
 - `apps/web/api/email-provider.ts` — added Relay notification builders + `sendRelayNotification`.
 - `contracts/relay-registry/` — `RelayRegistry.sol`, Foundry tests, `foundry.toml`.
 - `supabase/migrations/20261129_relay_phase0.sql` — schema draft (not applied).
@@ -142,10 +151,11 @@ flowchart LR
 ## Contract: manual deploy steps (Daud)
 
 Prerequisites: QoreX installed, a coin-60 account on Diana with testnet
-QOR (faucet: https://dashboard.qorechain.io/faucet), EVM window opened
-in QoreX. Note the blocker in §Limitations (2): QoreX 0.3.x cannot submit
-an EVM transaction from a website, so `forge create` must be run with a
-key you control, or deployment must wait for QoreX EVM tx support.
+QOR (faucet: https://dashboard.qorechain.io/faucet), PQC key registered,
+EVM window opened in QoreX. Current QoreX builds can submit an EVM
+transaction from a website, but no transaction has been submitted from
+this app yet — the first attempt is the test. Until one succeeds,
+`forge create` with a key you control remains the certain path.
 
 ```bash
 cd contracts/relay-registry
@@ -216,16 +226,20 @@ cast send <REGISTRY> "registerDocument(bytes32,address,bytes32,string,uint256)" 
 
 ## Tests
 
-- Vitest (Relay): 30 tests, 5 files — QoreSeal round-trip, wrong-recipient,
+- Vitest (Relay): 50 tests, 5 files — QoreSeal round-trip, wrong-recipient,
   tamper, malformed, oversized, expired, wrong-AAD, recipient-card
   sign/verify, chain verification against a mocked registry, storage
   ciphertext-only, Alice-to-Bob flow, revocation, local-wallet
-  wrap/unwrap + passphrase create/lock/unlock, QoreX error mapping,
-  wallet-adapter honesty, Diana chain check (mocked RPC).
+  wrap/unwrap + passphrase create/lock/unlock + phrase backup/restore,
+  QoreX error mapping, wallet-adapter honesty, Diana chain check (mocked
+  RPC), QoreX mock (planned/current profiles) EVM connect/sign/submit,
+  receipt polling, account/chain events.
   Run: `pnpm --dir apps/web test` (or `./node_modules/.bin/vitest run src/relay`).
 - Foundry: 7 tests in `contracts/relay-registry/test/RelayRegistry.t.sol`
   (register/read, duplicates, invalid inputs, expiry, sender-only revoke,
-  unknown document, events). Run: `cd contracts/relay-registry && forge test`.
+  unknown document, events). Run: `cd contracts/relay-registry && forge test`
+  (needs `forge install foundry-rs/forge-std --no-commit --no-git` once;
+  `lib/` is gitignored).
 - Full check: `pnpm run web:check` (typecheck + vitest + vite build).
   Note: in this VM `pnpm` aborts at its final `chown` step
   (`EPERM: operation not permitted, chown '.../node_modules/.pnpm/lock.yaml.*'`)

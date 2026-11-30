@@ -7,9 +7,11 @@
  *   passkey onboarding + email OTP, key wrapped by PRF/passphrase. NOT a
  *   QoreChain hybrid signer; CANNOT submit QoreChain transactions.
  * - `qorex`: QoreX connected (Path B). Native lane can signAndBroadcast
- *   Cosmos messages; EVM lane CANNOT submit transactions from a website
- *   in QoreX 0.3.x (eth_sendTransaction unsupported) — `canSubmitEvmTx`
- *   is false and the UI must say so.
+ *   Cosmos messages. The EVM lane CAN submit transactions from a website
+ *   in current QoreX builds (extension 0.4.5 / app 1.2.5) — but only
+ *   `evmTxSupported === true` (an EVM transaction was actually observed
+ *   to succeed) makes `canSubmitEvmTx` true. `null` means untested, and
+ *   the UI must say so instead of claiming support.
  * - `stellar-passkey`: the existing VAULTORA Stellar passkey smart account
  *   (preserved, unchanged). It is a Stellar wallet, not a QoreChain wallet;
  *   `canSubmitQoreChainTx` is false.
@@ -25,7 +27,7 @@ export interface RelayWalletCapabilities {
   canSignRecipientCard: boolean;
   /** Can submit a native-lane QoreChain tx via QoreX signAndBroadcast. */
   canSubmitNativeTx: boolean;
-  /** Can submit an EVM-lane tx from this page. False for every kind in Phase 0. */
+  /** Can submit an EVM-lane tx from this page. True only when an EVM tx was observed to succeed. */
   canSubmitEvmTx: boolean;
   /** Can open/decrypt documents addressed to this identity (has seal keys). */
   canDecryptRelayDocuments: boolean;
@@ -88,6 +90,36 @@ export function relayWalletFromQorex(status: QorexStatus): RelayWallet | null {
   const address = status.nativeAddress ?? status.evmAddress;
   if (!address) return null;
   const onDiana = status.evmOnDiana;
+  // EVM submission is claimed ONLY on observation: a transaction was
+  // submitted from this page and the provider answered it. A coin-118
+  // account can never use the EVM lane, and an unregistered PQC key
+  // means QoreX will refuse — both veto even an observed success.
+  const evmObserved = status.evmTxSupported === true;
+  const canSubmitEvmTx =
+    onDiana && evmObserved && status.coinType !== 118 && status.pqcRegistered !== false;
+  const canSubmitNativeTx = status.nativeSignAndBroadcast && onDiana;
+  let readiness: string;
+  if (!onDiana) {
+    readiness = "QoreX connected, but not on the Diana testnet. Switch networks inside QoreX.";
+  } else if (status.coinType === 118) {
+    readiness =
+      "QoreX connected on Diana, but this account is coin-118 and cannot use the EVM lane. Switch to a coin-60 account in QoreX.";
+  } else if (status.pqcRegistered === false) {
+    readiness =
+      "QoreX connected on Diana, but the ML-DSA-87 (PQC) key is not registered for this account. QoreX will refuse EVM transactions until it is registered in QoreX.";
+  } else if (status.evmTxSupported === true) {
+    readiness =
+      "QoreX connected on Diana. An EVM transaction was submitted from this page, so the EVM lane is confirmed working for this account.";
+  } else if (status.evmTxSupported === false) {
+    readiness =
+      "QoreX connected on Diana, but this build refused eth_sendTransaction from a website. On-chain registration is blocked; commitments are recorded in the Relay metadata instead. Nothing is faked.";
+  } else if (canSubmitNativeTx) {
+    readiness =
+      "QoreX connected on Diana. EVM transaction support is untested — no transaction has been submitted from this page yet. Native-lane transactions can be submitted via signAndBroadcast.";
+  } else {
+    readiness =
+      "QoreX connected on Diana. EVM transaction support is untested — no transaction has been submitted from this page yet — and this QoreX build does not declare signAndBroadcast, so no QoreChain transaction can be submitted from here yet.";
+  }
   return {
     kind: "qorex",
     label: "QoreX",
@@ -97,20 +129,17 @@ export function relayWalletFromQorex(status: QorexStatus): RelayWallet | null {
     network: onDiana ? QORECHAIN_NATIVE_CHAIN_ID : "unknown (switch to Diana in QoreX)",
     capabilities: {
       canSignRecipientCard: false,
-      canSubmitNativeTx: status.nativeSignAndBroadcast && onDiana,
-      // QoreX 0.3.x: eth_sendTransaction is not answered from a website.
-      canSubmitEvmTx: false,
+      canSubmitNativeTx,
+      canSubmitEvmTx,
       canDecryptRelayDocuments: false,
       pqcRegistered: status.pqcRegistered,
       kemRegistered: status.kemRegistered,
       evmWindowLive: status.evmWindowLive,
     },
-    readiness: !onDiana
-      ? "QoreX connected, but not on the Diana testnet. Switch networks inside QoreX."
-      : status.nativeSignAndBroadcast
-        ? "QoreX connected on Diana. Native-lane transactions can be submitted via signAndBroadcast; EVM transactions cannot be submitted from a website in QoreX 0.3.x."
-        : "QoreX connected on Diana. This QoreX build does not declare signAndBroadcast, so no QoreChain transaction can be submitted from here.",
-    transactionReady: false, // No RelayRegistry call is an EVM tx; native lane cannot call an EVM contract.
+    readiness,
+    // The RelayRegistry call is an EVM transaction; it is ready only
+    // when the EVM lane was observed to submit one for this account.
+    transactionReady: canSubmitEvmTx,
   };
 }
 

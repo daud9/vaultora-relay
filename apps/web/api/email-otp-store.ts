@@ -19,7 +19,12 @@
  *    verified state survives for `status` checks).
  *
  * `createOtpStore()` picks Upstash when `UPSTASH_REDIS_REST_URL` and
- * `UPSTASH_REDIS_REST_TOKEN` are both set, otherwise in-memory.
+ * `UPSTASH_REDIS_REST_TOKEN` are both set, otherwise in-memory. The
+ * Vercel Marketplace Upstash integration provisions the same Redis
+ * under the legacy KV names (`KV_REST_API_URL` / `KV_REST_API_TOKEN`),
+ * so those are accepted as a fallback pair — the UPSTASH_* pair wins
+ * when both are set. A half-configured pair (only one of the two
+ * variables) warns and falls back to in-memory, like no config at all.
  */
 import type { OtpRecord } from "./email-otp-handler.js";
 
@@ -135,16 +140,27 @@ export class UpstashRedisOtpStore implements OtpStore {
 /**
  * Pick the store from the environment: Upstash when both REST variables
  * are set, otherwise the dev/local in-memory store (with its production
- * warning). `env` is injectable for tests.
+ * warning). The Vercel Marketplace Upstash integration provisions the
+ * legacy KV names, so `KV_REST_API_URL` / `KV_REST_API_TOKEN` are
+ * accepted as a fallback pair; the UPSTASH_* pair wins when both are
+ * set. `env` is injectable for tests.
  */
 export function createOtpStore(
   env: Record<string, string | undefined> = process.env,
   now: () => number = Date.now,
 ): OtpStore {
-  const url = env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const url = env.UPSTASH_REDIS_REST_URL?.trim() || env.KV_REST_API_URL?.trim();
+  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim() || env.KV_REST_API_TOKEN?.trim();
   if (url && token) {
     return new UpstashRedisOtpStore(url, token, now);
+  }
+  if (url || token) {
+    console.warn(
+      "[email-otp] Only one of the Upstash Redis REST variables is set; " +
+        "falling back to the in-memory store. Set both " +
+        "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or both " +
+        "KV_REST_API_URL and KV_REST_API_TOKEN) to use the persistent store.",
+    );
   }
   return new InMemoryOtpStore();
 }

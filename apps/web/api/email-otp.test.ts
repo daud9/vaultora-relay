@@ -10,7 +10,7 @@
  * Resend key in this environment, so it can only be verified live
  * once `RESEND_API_KEY` is set on a deployment.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CODE_TTL_MS,
   RESEND_COOLDOWN_MS,
@@ -18,13 +18,17 @@ import {
   hashCode,
 } from "./email-otp-handler";
 import type { EmailOtpRequest, EmailOtpResponse } from "./email-otp-handler";
-import { InMemoryOtpStore } from "./email-otp-store";
+import { createOtpStore, InMemoryOtpStore } from "./email-otp-store";
 import type { OtpStore } from "./email-otp-store";
 import { buildVerificationEmail } from "./email-provider";
 import type { EmailProvider } from "./email-provider";
 
 const CONTRACT_ID = `C${"A".repeat(55)}`;
 const OTHER_CONTRACT_ID = `C${"B".repeat(55)}`;
+// Relay wallet addresses (derived from the public QoreX mock test mnemonic).
+const RELAY_EVM = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+const RELAY_EVM_LOWER = RELAY_EVM.toLowerCase();
+const RELAY_QOR = "qor1npvwllfr9dqr8erajqqr6s0vxnk2ak55am9g2c";
 const EMAIL = "user@example.com";
 const BASE_NOW = 1_780_000_000_000;
 
@@ -227,6 +231,136 @@ describe("email OTP: send", () => {
     expect(record?.email).toBe("other@example.com");
     expect(record?.codeHash).toBe(await hashCode(h.provider.lastCode));
     expect(h.provider.lastCode).not.toBe(firstCode);
+  });
+});
+
+describe("email OTP: Relay wallet identity", () => {
+  it("sends and verifies a code for a Relay EVM address identity", async () => {
+    const h = makeHarness();
+    const sent = await h.call({ action: "send", identity: RELAY_EVM, email: EMAIL });
+    expect(sent.status).toBe(200);
+    const record = await h.store.get(RELAY_EVM_LOWER);
+    expect(record?.email).toBe(EMAIL);
+    const verified = await h.call({
+      action: "verify",
+      identity: RELAY_EVM_LOWER,
+      email: EMAIL,
+      code: h.provider.lastCode,
+    });
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({ success: true, verified: true });
+  });
+
+  it("sends and verifies a code for a Relay QoreChain address identity", async () => {
+    const h = makeHarness();
+    const sent = await h.call({ action: "send", identity: RELAY_QOR, email: EMAIL });
+    expect(sent.status).toBe(200);
+    const verified = await h.call({
+      action: "verify",
+      identity: RELAY_QOR,
+      email: EMAIL,
+      code: h.provider.lastCode,
+    });
+    expect(verified.status).toBe(200);
+  });
+
+  it("accepts the legacy contractId field for a Relay address", async () => {
+    const h = makeHarness();
+    const sent = await h.call({ action: "send", contractId: RELAY_EVM, email: EMAIL });
+    expect(sent.status).toBe(200);
+    const verified = await h.call({
+      action: "verify",
+      contractId: RELAY_EVM,
+      email: EMAIL,
+      code: h.provider.lastCode,
+    });
+    expect(verified.status).toBe(200);
+  });
+
+  it("a checksummed EVM send and a lowercase verify share one record", async () => {
+    const h = makeHarness();
+    await h.call({ action: "send", identity: RELAY_EVM, email: EMAIL });
+    // The store key is the lowercased address, so the checksummed form
+    // leaves no second record behind.
+    expect(await h.store.get(RELAY_EVM)).toBeNull();
+    const status = await h.call({ action: "status", identity: RELAY_EVM_LOWER });
+    expect(status.body).toMatchObject({ success: true, codeSent: true, email: EMAIL });
+  });
+
+  it("rejects invalid Relay identities", async () => {
+    const h = makeHarness();
+    for (const bad of [
+      "0x1234",
+      "0x" + "zz".repeat(20),
+      "0x" + "11".repeat(19),
+      "qor1short",
+      "qor2" + "a".repeat(38),
+      "cosmos1" + "a".repeat(38),
+    ]) {
+      const { status } = await h.call({ action: "send", identity: bad, email: EMAIL });
+      expect(status).toBe(400);
+    }
+    expect(h.provider.sent).toHaveLength(0);
+  });
+});
+
+describe("email OTP: store env fallback", () => {
+  function stubFetch(urls: string[]) {
+    return vi.fn(async (url: string) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ result: "OK" }) };
+    }) as unknown as typeof fetch;
+  }
+
+  it("uses the KV pair when the UPSTASH pair is absent", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", stubFetch(urls));
+    try {
+      const store = createOtpStore({
+        KV_REST_API_URL: "https://kv.example",
+        KV_REST_API_TOKEN: "kv-token",
+      });
+      expect(store.persistent).toBe(true);
+      await store.set(RELAY_EVM_LOWER, {
+        email: EMAIL,
+        codeHash: "a".repeat(64),
+        createdAt: BASE_NOW,
+        expiresAt: BASE_NOW + CODE_TTL_MS,
+        attempts: 0,
+        sendsInWindow: 1,
+        sendsWindowStart: BASE_NOW,
+        resendAvailableAt: BASE_NOW + 60_000,
+        verified: false,
+        verifiedAt: null,
+      });
+      expect(urls[0]?.startsWith("https://kv.example/set/")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("prefers the UPSTASH pair when both pairs are set", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", stubFetch(urls));
+    try {
+      const store = createOtpStore({
+        UPSTASH_REDIS_REST_URL: "https://upstash.example",
+        UPSTASH_REDIS_REST_TOKEN: "upstash-token",
+        KV_REST_API_URL: "https://kv.example",
+        KV_REST_API_TOKEN: "kv-token",
+      });
+      expect(store.persistent).toBe(true);
+      await store.delete(RELAY_EVM_LOWER);
+      expect(urls[0]?.startsWith("https://upstash.example/del/")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to in-memory when only half a pair is set", () => {
+    expect(createOtpStore({ KV_REST_API_URL: "https://kv.example" }).persistent).toBe(false);
+    expect(createOtpStore({ UPSTASH_REDIS_REST_TOKEN: "token" }).persistent).toBe(false);
+    expect(createOtpStore({}).persistent).toBe(false);
   });
 });
 
@@ -564,7 +698,7 @@ describe("email OTP: content", () => {
     expect(message.subject).toBe("Your VAULTORA verification code");
     expect(message.to).toBe(EMAIL);
     expect(message.text).toContain("123456");
-    expect(message.text).toContain("valid for 10 minutes");
+    expect(message.text).toContain("valid for 5 minutes");
     expect(message.text).toContain(CONTRACT_ID);
     expect(message.text).toContain("Never share this code");
     expect(message.text).toContain("If you did not request this code");

@@ -28,9 +28,10 @@
  * memory / GC limits mean in-memory key material cannot be provably
  * zeroized; we overwrite buffers we control on lock.
  */
-import { generateQoreWallet } from "@qorechain/wallet-adapter";
+import { generateQoreWallet, walletFromMnemonic } from "@qorechain/wallet-adapter";
 import type { QoreWallet } from "@qorechain/wallet-adapter";
 import { generateSealKeys } from "@qorechain/qoreseal";
+import { sealKeysFromMnemonic } from "./qoreseal";
 import {
   deleteLocalWalletBlob,
   getLocalWalletBlob,
@@ -278,8 +279,28 @@ async function getPrfOutput(salt: Uint8Array, credentialIdB64: string): Promise<
   return output;
 }
 
+/**
+ * Derive the stored material from a QoreChain wallet.
+ *
+ * Seal keys are derived FROM THE MNEMONIC (`sealKeysFromMnemonic`,
+ * index 0), not generated at random: a wallet restored from its
+ * recovery phrase must reproduce the same seal keys, or it could not
+ * decrypt documents sealed for the original wallet. The mnemonic is
+ * 256 bits of entropy, so the derived seal seed has the same strength
+ * as a random one; the PQC key is already derived from the mnemonic
+ * the same way by `@qorechain/wallet-adapter` (`derivePqc`).
+ *
+ * Wallets created before this change (random seal keys) keep working
+ * — their stored seal seed is unchanged — but a phrase restore of one
+ * reproduces only its addresses and PQC key, not its seal keys, so
+ * documents sealed with the original wallet cannot be decrypted on
+ * the restored device. That limitation is stated on the restore
+ * screen; see `restoreRelayLocalWalletFromMnemonic`.
+ */
 function materialFromQoreWallet(wallet: QoreWallet): RelayLocalWalletMaterial {
-  const sealKeys = generateSealKeys();
+  const sealKeys = wallet.mnemonic
+    ? sealKeysFromMnemonic(wallet.mnemonic)
+    : generateSealKeys();
   return {
     evmAddress: wallet.evm,
     qorAddress: wallet.cosmos,
@@ -310,6 +331,14 @@ export async function createRelayLocalWallet(
   }
   const wallet = await generateQoreWallet();
   const material = materialFromQoreWallet(wallet);
+  return storeMaterial(material, args);
+}
+
+/** Wrap material with a fresh passkey or passphrase and store the blob. */
+async function storeMaterial(
+  material: RelayLocalWalletMaterial,
+  args: CreateRelayLocalWalletArgs,
+): Promise<RelayLocalWalletPublic> {
   const salt = randomBytes(32);
   let wrappingKey: CryptoKey;
   let credentialIdB64: string | undefined;
@@ -327,6 +356,58 @@ export async function createRelayLocalWallet(
   await putLocalWalletBlob(RELAY_LOCAL_WALLET_STORE_KEY, blob);
   unlockedMaterial = material;
   return publicInfo;
+}
+
+/** Normalize a pasted recovery phrase: NFKD, lowercase, collapse whitespace. */
+export function normalizeMnemonic(mnemonic: string): string {
+  return mnemonic.normalize("NFKD").trim().toLowerCase().split(/\s+/).join(" ");
+}
+
+export interface RestoreRelayLocalWalletArgs {
+  mnemonic: string;
+  /** Wrapping for the restored blob on this device (fresh passkey or new passphrase). */
+  method: "prf" | "passphrase";
+  passphrase?: string;
+}
+
+/**
+ * Restore a Relay local wallet from its recovery phrase and store it
+ * wrapped on this device.
+ *
+ * Re-derives the wallet with `walletFromMnemonic` (same BIP-39 seed,
+ * same m/44'/60'/0'/0/0 path, same deterministic ML-DSA-87 key) and
+ * the seal keys with `sealKeysFromMnemonic`, so a wallet created after
+ * phrase backup was added restores exactly: same addresses, same PQC
+ * key, same seal keys, same recipient card.
+ *
+ * LIMIT: wallets created before phrase backup existed used random seal
+ * keys, so a phrase restore of one reproduces its addresses and PQC
+ * key but NOT its seal keys — documents sealed with the original
+ * wallet cannot be decrypted on the restored device. The restore
+ * screen states this.
+ *
+ * The phrase is handled only in memory, never stored in plaintext
+ * (it lives inside the AES-GCM-wrapped blob like any other material),
+ * never logged, never emailed, never put in a URL. Restoring refuses
+ * when a wallet already exists on this device — unlock it instead.
+ * A restored wallet is still a local wallet: encryption/decryption +
+ * backup/restore only. It does NOT gain QoreChain signing.
+ */
+export async function restoreRelayLocalWalletFromMnemonic(
+  args: RestoreRelayLocalWalletArgs,
+): Promise<RelayLocalWalletPublic> {
+  if (await hasStoredRelayLocalWallet()) {
+    throw new Error("A Relay local wallet already exists on this device. Unlock it instead of restoring another.");
+  }
+  const mnemonic = normalizeMnemonic(args.mnemonic);
+  let wallet: QoreWallet;
+  try {
+    wallet = await walletFromMnemonic(mnemonic);
+  } catch {
+    throw new Error("That recovery phrase is not valid. Check the words and their order, then try again.");
+  }
+  const material = materialFromQoreWallet(wallet);
+  return storeMaterial(material, args);
 }
 
 export interface UnlockRelayLocalWalletArgs {
