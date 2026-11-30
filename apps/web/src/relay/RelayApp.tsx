@@ -1,5 +1,5 @@
 /**
- * Vaultora Relay UI (Phase 0) — hash-routed under `#relay`.
+ * Vaultora Relay UI (Phase 0).
  *
  * Screens: landing, onboarding, dashboard, send, received, verify,
  * security, history. Every number shown is real (IndexedDB records, live
@@ -11,8 +11,9 @@
  * relay.css, composed from the components in ui.tsx. Relay does not reuse
  * the Vaultora vault shell, header, or patterns.
  *
- * Wiring: App.tsx renders <RelayApp/> when the hash starts with `#relay`
- * (see sectionFromHash). Relay never touches the Stellar vault state.
+ * Wiring: App.tsx renders <RelayApp/> by default — an empty hash opens
+ * Relay, and #relay/... routes within it (see sectionFromHash). Relay
+ * never touches the Stellar vault state.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import "./relay.css";
@@ -25,12 +26,12 @@ import {
   RelayCard,
   RelayEmptyState,
   RelayField,
-  RelayPipeline,
+  RelayNav,
   RelaySectionHead,
   RelayStat,
   recipientTone,
 } from "./ui";
-import type { RelayPipelineItem } from "./ui";
+import type { RelayNavItem } from "./ui";
 import { checkDianaChain, envelopeCommitment, explorerTxUrl, QORECHAIN_EXPLORER_URL, RELAY_REGISTRY_ADDRESS } from "./qorechain";
 import type { LiveChainCheck } from "./qorechain";
 import {
@@ -80,7 +81,7 @@ type RelaySection =
   | "security"
   | "history";
 
-const PIPELINE_ITEMS: RelayPipelineItem[] = [
+const NAV_ITEMS: RelayNavItem[] = [
   { id: "dashboard", label: "Dashboard" },
   { id: "send", label: "Send" },
   { id: "received", label: "Received" },
@@ -195,10 +196,7 @@ export default function RelayApp() {
       });
       setLocalInfo(info);
       setWallet(relayWalletFromLocal(info));
-      setNotice(
-        "Relay local wallet created. It is wrapped and stored encrypted on this device. " +
-          RELAY_LOCAL_WALLET_LIMIT_NOTE,
-      );
+      setNotice("Wallet created. " + RELAY_LOCAL_WALLET_LIMIT_NOTE);
       go("onboarding");
     });
   }
@@ -210,7 +208,7 @@ export default function RelayApp() {
       });
       setLocalInfo(info);
       setWallet(relayWalletFromLocal(info));
-      setNotice("Relay local wallet unlocked for this session.");
+      setNotice("Wallet unlocked for this session.");
     });
   }
   async function connectQorex(kind: "evm" | "native"): Promise<void> {
@@ -256,7 +254,7 @@ export default function RelayApp() {
       const next = [...recipients.filter((r) => r.id !== rec.id), rec];
       setRecipients(next);
       saveRecipients(next);
-      setNotice(`Imported ${rec.displayName}. Status: Imported — verify it against the chain registry before sending.`);
+      setNotice(`Imported ${rec.displayName}. Verify it against the chain registry before sending.`);
       setCardText("");
       setCardName("");
     });
@@ -269,7 +267,7 @@ export default function RelayApp() {
       const next = recipients.map((r) => (r.id === id ? verified : r));
       setRecipients(next);
       saveRecipients(next);
-      setNotice(`Recipient ${verified.displayName}: ${verified.status} — ${verified.statusDetail}`);
+      setNotice(`Recipient ${verified.displayName}: ${verified.status}. ${verified.statusDetail}`);
     });
   }
 
@@ -299,10 +297,10 @@ export default function RelayApp() {
       setLastSent(doc);
       await refreshDocs();
       setNotice(
-        `Sealed and stored ciphertext only. Commitment ${doc.commitment.slice(0, 24)}…. ` +
+        `Sealed as ciphertext. Commitment ${doc.commitment.slice(0, 24)}…. ` +
           (RELAY_REGISTRY_ADDRESS
-            ? "On-chain registration is pending QoreX EVM transaction support — no transaction was faked."
-            : "RelayRegistry is not deployed yet — no transaction was attempted."),
+            ? "On-chain registration is pending QoreX EVM transaction support. No transaction was faked."
+            : "RelayRegistry is not deployed yet. No transaction was attempted."),
       );
     });
   }
@@ -312,13 +310,13 @@ export default function RelayApp() {
   async function receiveDocument(doc: RelayDocumentMetadata): Promise<void> {
     await run(`receive-${doc.docId}`, async () => {
       const material = getUnlockedRelayLocalWallet();
-      if (!material) throw new Error("Unlock your Relay local wallet first — decryption needs its seal keys. QoreX-held keys cannot decrypt from a website.");
+      if (!material) throw new Error("Unlock your Relay wallet first. Decryption needs its seal keys.");
       const seed = Uint8Array.from(atob(material.sealSeedBase64), (c) => c.charCodeAt(0));
       const keys = sealKeysFromSeedBytes(seed);
       const out = await receiveRelayDocument({ doc, storage, keys });
       const url = URL.createObjectURL(new Blob([out.bytes as BlobPart], { type: out.fileType }));
       setReceiveResult({ name: out.fileName, url });
-      setNotice(`Verified: commitment matches the stored ciphertext. Decrypted ${out.fileName} locally.`);
+      setNotice(`Verified. The commitment matches the stored ciphertext. Decrypted ${out.fileName} locally.`);
     });
   }
   const [verifyDocId, setVerifyDocId] = useState("");
@@ -327,7 +325,7 @@ export default function RelayApp() {
   async function exportMyCard(): Promise<void> {
     await run("export-card", async () => {
       const material = getUnlockedRelayLocalWallet();
-      if (!material) throw new Error("Unlock your Relay local wallet first — signing your card needs its keys.");
+      if (!material) throw new Error("Unlock your Relay wallet first. Signing needs its keys.");
       const seed = Uint8Array.from(atob(material.sealSeedBase64), (c) => c.charCodeAt(0));
       const keys = sealKeysFromSeedBytes(seed);
       const hex = material.privateKeyHex.startsWith("0x") ? material.privateKeyHex.slice(2) : material.privateKeyHex;
@@ -343,7 +341,7 @@ export default function RelayApp() {
         pqKey: { secretKey: pqSecret },
       });
       setExportedCard(JSON.stringify(card, null, 2));
-      setNotice("Your recipient card is signed. Share the JSON with senders — it contains only public keys and a signature.");
+      setNotice("Your card is signed. Share the JSON with senders; it contains only public keys and a signature.");
     });
   }
   async function verifyDocument(): Promise<void> {
@@ -355,11 +353,11 @@ export default function RelayApp() {
       const commitment = await envelopeCommitment(envelope);
       const status = documentStatus(doc);
       if (commitment !== doc.commitment) {
-        setVerifyResult(`INVALID — commitment mismatch. The stored ciphertext does not match the recorded commitment. Status: ${status}.`);
+        setVerifyResult(`Invalid. The stored ciphertext does not match the recorded commitment. Status: ${status}.`);
         return;
       }
       setVerifyResult(
-        `VERIFIED — commitment matches the stored ciphertext. Status: ${status}. ` +
+        `Verified. The commitment matches the stored ciphertext. Status: ${status}. ` +
           (doc.onChain.txHash
             ? `On-chain tx: ${doc.onChain.txHash}.`
             : "Not registered on chain (no transaction has been submitted)."),
@@ -373,17 +371,15 @@ export default function RelayApp() {
         <div className="relay-shell">
           <div className="relay-header__row">
             <RelayBrand onHome={() => go("landing")} />
-            <div className="relay-header__chips">
-              <RelayBadge>QoreChain Diana testnet · chain 9800</RelayBadge>
-              <RelayBadge tone={chain?.ok ? "gold" : "muted"}>
-                {chain?.ok ? `RPC live · block ${chain.blockNumber ?? "?"}` : "RPC status unknown"}
-              </RelayBadge>
+            <div className="relay-header__status">
+              <strong>Diana testnet</strong>
+              <span>{chain?.ok ? `RPC live, block ${chain.blockNumber ?? "?"}` : "RPC status unknown"}</span>
             </div>
           </div>
           <hr className="relay-signal" aria-hidden="true" />
-          <RelayPipeline
-            items={PIPELINE_ITEMS}
-            activeId={PIPELINE_ITEMS.some((i) => i.id === section) ? section : ""}
+          <RelayNav
+            items={NAV_ITEMS}
+            activeId={NAV_ITEMS.some((i) => i.id === section) ? section : ""}
             onNavigate={(id) => go(id as RelaySection)}
           />
         </div>
@@ -392,48 +388,38 @@ export default function RelayApp() {
       <main className="relay-shell relay-main">
         {error && <RelayAlert kind="error">{error}</RelayAlert>}
         {notice && <RelayAlert kind="notice">{notice}</RelayAlert>}
-        {busy && <RelayBusy label={busy} />}
+        {busy && <RelayBusy />}
 
         {section === "landing" && (
           <div className="relay-section">
             <div className="relay-hero">
-              <div className="relay-hero__seal" aria-hidden="true">◆</div>
-              <p className="relay-kicker">QoreChain Diana · Encrypted document relay</p>
               <h1 className="relay-display">
-                Send a document <em>only its recipient</em> can open.
+                Only the recipient can open it.
               </h1>
               <p className="relay-lede">
-                Vaultora Relay encrypts a document locally with QoreSeal (ML-KEM-1024 + X25519, AES-256-GCM),
-                uploads only ciphertext, and records a SHA-256 commitment you can verify independently.
-                Built for QoreChain Diana testnet.
+                Relay seals documents on this device and stores ciphertext only.
               </p>
               <div className="relay-hero__actions">
-                <RelayButton onClick={() => go("onboarding")}>Create wallet with passkey</RelayButton>
+                <RelayButton onClick={() => go("onboarding")}>Create a wallet</RelayButton>
                 <RelayButton variant="ghost" onClick={() => go("onboarding")}>Connect QoreX</RelayButton>
               </div>
-              <div className="relay-hero__strip" aria-label="Sealing scheme">
-                <RelayBadge>ML-KEM-1024 + X25519</RelayBadge>
-                <RelayBadge>AES-256-GCM</RelayBadge>
-                <RelayBadge>SHA-256 commitment</RelayBadge>
-              </div>
+              <p className="relay-hero__note">
+                Sealed with ML-KEM-1024 and X25519, AES-256-GCM. Commitments are SHA-256.
+              </p>
             </div>
-            <RelayCard title="Honest limits (Phase 0)" featured>
+            <RelayCard title="What Relay can't do yet" featured>
               <ul className="relay-limits">
                 <li>
-                  <span className="relay-limits__num" aria-hidden="true">01</span>
-                  <span>Passkey onboarding creates a Relay local wallet. It is <strong>not</strong> a QoreChain hybrid signer — WebAuthn cannot produce ML-DSA-87 signatures. QoreChain transactions require QoreX.</span>
+                  Passkey wallets can't sign QoreChain transactions. WebAuthn has no ML-DSA-87, so on-chain work needs QoreX.
                 </li>
                 <li>
-                  <span className="relay-limits__num" aria-hidden="true">02</span>
-                  <span>QoreX 0.3.x does not answer <code className="relay-mono">eth_sendTransaction</code> from a website, so on-chain RelayRegistry registration is pending wallet support. No transaction is faked.</span>
+                  QoreX 0.3.x can't send EVM transactions from a website, so registry entries stay pending. Nothing is faked.
                 </li>
                 <li>
-                  <span className="relay-limits__num" aria-hidden="true">03</span>
-                  <span>QoreX refuses KEM/PQC key management from any website. On-chain KEM registration happens inside QoreX; Relay only reads the registry and verifies signed recipient cards against it.</span>
+                  QoreX won't manage KEM or PQC keys from a website. Relay reads the registry and checks signed cards against it.
                 </li>
                 <li>
-                  <span className="relay-limits__num" aria-hidden="true">04</span>
-                  <span>Documents are capped at 10 MiB in Phase 0. Storage is this device (IndexedDB) unless Supabase is configured.</span>
+                  Documents are capped at 10 MiB and stored on this device.
                 </li>
               </ul>
             </RelayCard>
@@ -443,24 +429,22 @@ export default function RelayApp() {
         {section === "onboarding" && (
           <div className="relay-section">
             <RelaySectionHead
-              kicker="Onboarding"
-              title="Set up your Relay wallet"
-              lede="Two paths in. Either one gives you a wallet that can seal documents for a verified recipient — nothing more, and nothing is faked."
+              title="Set up your wallet"
             />
             <div className="relay-grid relay-grid--2">
-              <RelayCard title="Path A — Create a Relay wallet with a passkey" kicker="Local wallet">
+              <RelayCard title="Create a Relay wallet with a passkey">
                 <p className="relay-copy">
-                  Creates a local QoreChain EVM key + QoreSeal keys, wrapped with AES-256-GCM. Wrapping key:
-                  WebAuthn PRF (preferred) or a passphrase (PBKDF2, 250,000 iterations). Plaintext keys are never stored.
+                  A local QoreChain key and seal keys, wrapped with AES-256-GCM and stored encrypted on this device.
+                  Plaintext keys are never stored.
                 </p>
                 {localInfo ? (
                   <div className="relay-stack">
-                    <p className="relay-copy">Wallet exists on this device — {shortAddr(localInfo.evmAddress)} ({localInfo.wrapping} wrapping).</p>
+                    <p className="relay-copy">Wallet on this device, {shortAddr(localInfo.evmAddress)} ({localInfo.wrapping} wrapping).</p>
                     <div className="relay-actions">
                       <RelayButton disabled={busy !== ""} onClick={() => void unlockLocalWallet()}>
                         {busy === "unlock-wallet" ? "Unlocking…" : "Unlock wallet"}
                       </RelayButton>
-                      <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Relay local wallet locked."); }}>
+                      <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Wallet locked."); }}>
                         Lock
                       </RelayButton>
                     </div>
@@ -484,14 +468,14 @@ export default function RelayApp() {
                         {busy === "create-wallet" ? "Creating…" : "Create Relay wallet"}
                       </RelayButton>
                     </div>
-                    <p className="relay-fine">After creation, verify your email below. Email alone never recovers this wallet.</p>
+                    <p className="relay-fine">Verify your email below. Email alone never recovers this wallet.</p>
                   </div>
                 )}
               </RelayCard>
 
-              <RelayCard title="Path B — Connect QoreX" kicker="Extension wallet">
+              <RelayCard title="Connect QoreX">
                 <p className="relay-copy">
-                  QoreX is detected via <code className="relay-mono">window.qorex</code> and EIP-6963 — never <code className="relay-mono">window.ethereum</code>.
+                  Detected through EIP-6963, never through <code className="relay-mono">window.ethereum</code>.
                   {qorex && !qorex.installed && " QoreX is not installed in this browser."}
                 </p>
                 <div className="relay-actions">
@@ -505,9 +489,9 @@ export default function RelayApp() {
                 </div>
                 {qorex?.installed && (
                   <div className="relay-stack">
-                    <p className="relay-copy">EVM on Diana: {qorex.evmOnDiana ? "yes" : "no — switch networks inside QoreX"}</p>
-                    <p className="relay-copy">Native signAndBroadcast: {qorex.nativeSignAndBroadcast ? "declared" : "not declared"}</p>
-                    <p className="relay-copy">EVM transactions from this page: not supported by QoreX 0.3.x</p>
+                    <p className="relay-copy">EVM on Diana: {qorex.evmOnDiana ? "yes" : "no. Switch networks inside QoreX"}</p>
+                    <p className="relay-copy">Native signing: {qorex.nativeSignAndBroadcast ? "declared" : "not declared"}</p>
+                    <p className="relay-copy">EVM transactions from this page: not supported</p>
                     {qorex.pqcRegistered !== null && <p className="relay-copy">PQC key registered: {qorex.pqcRegistered ? "yes" : "no"}</p>}
                     {qorex.kemRegistered !== null && <p className="relay-copy">KEM key registered: {qorex.kemRegistered ? "yes" : "no"}</p>}
                     {qorex.evmWindowLive !== null && <p className="relay-copy">EVM window live: {qorex.evmWindowLive ? "yes" : "no"}</p>}
@@ -515,10 +499,9 @@ export default function RelayApp() {
                 )}
               </RelayCard>
 
-              <RelayCard title="Email verification" kicker="Identity">
+              <RelayCard title="Verify your email">
                 <p className="relay-copy">
-                  Reuses the existing server-side OTP (Resend). Codes are 10 minutes, single-use, hashed server-side.
-                  {emailVerified ? " This device's email is verified." : ""}
+                  Codes last 10 minutes and are single-use.{emailVerified ? " This email is verified." : ""}
                 </p>
                 <div className="relay-stack">
                   <input className="relay-input" type="email" placeholder="you@example.com" value={email}
@@ -528,7 +511,7 @@ export default function RelayApp() {
                       onClick={() => void run("email-send", async () => {
                         await requestCode(wallet!.address, email);
                         setEmailSent(true);
-                        setNotice("Verification code sent (if email is configured on the server).");
+                        setNotice("Code sent.");
                       })}>
                       Send code
                     </RelayButton>
@@ -547,15 +530,14 @@ export default function RelayApp() {
                       </RelayButton>
                     </div>
                   )}
-                  {!wallet && <p className="relay-fine">Create or connect a wallet first — the code is tied to the wallet address.</p>}
+                  {!wallet && <p className="relay-fine">Create or connect a wallet first. The code is tied to the wallet address.</p>}
                 </div>
               </RelayCard>
 
-              <RelayCard title="Recovery" kicker="No way back">
+              <RelayCard title="Recovery">
                 <p className="relay-copy">
-                  The Relay local wallet has no recovery without its passkey (PRF) or passphrase. No recovery codes
-                  are emailed. If you lose both, the wallet — and documents only you can decrypt — are unrecoverable.
-                  Back up the wallet mnemonic shown at creation time in a safe place (it is shown once, never stored).
+                  There is no recovery without your passkey or passphrase. No codes are emailed. Lose both and the
+                  wallet is gone. Back up the mnemonic shown at creation. It is shown once and never stored.
                 </p>
                 <RelayButton
                   variant="danger"
@@ -563,11 +545,11 @@ export default function RelayApp() {
                     await deleteRelayLocalWallet();
                     setLocalInfo(null);
                     setWallet(null);
-                    setNotice("Stored Relay local wallet deleted from this device.");
+                    setNotice("Wallet deleted from this device.");
                   })}
                   disabled={!localInfo}
                 >
-                  Delete stored wallet from this device
+                  Delete stored wallet
                 </RelayButton>
               </RelayCard>
             </div>
@@ -576,17 +558,18 @@ export default function RelayApp() {
 
         {section === "dashboard" && (
           <div className="relay-section">
-            <RelaySectionHead kicker="Dashboard" title="Dashboard" />
+            <RelaySectionHead title="Dashboard" />
             {!wallet && (
               <p className="relay-copy">
-                No wallet connected. <button type="button" className="relay-btn relay-btn--ghost" onClick={() => go("onboarding")}>Create or connect one</button> to send and receive.
+                No wallet connected. <button type="button" className="relay-btn relay-btn--ghost" onClick={() => go("onboarding")}>Set up a wallet</button> to send and receive.
               </p>
             )}
             {wallet && (
               <RelayCard featured>
-                <p className="relay-copy"><strong>{wallet.label}</strong> — {shortAddr(wallet.address)}</p>
+                <p className="relay-copy"><strong>{wallet.label}</strong></p>
+                <p className="relay-copy"><code className="relay-mono">{shortAddr(wallet.address)}</code></p>
                 <p className="relay-copy">{wallet.readiness}</p>
-                <p className="relay-copy">Network: {wallet.network} · Transaction-ready: {wallet.transactionReady ? "yes" : "no"}</p>
+                <p className="relay-copy">Network: {wallet.network}. Can send transactions: {wallet.transactionReady ? "yes" : "no"}</p>
               </RelayCard>
             )}
             <div className="relay-grid relay-grid--3 relay-mt-5">
@@ -597,18 +580,18 @@ export default function RelayApp() {
                 <RelayStat value={receivedDocs.length} label="Documents received" />
               </RelayCard>
               <RelayCard flat>
-                <RelayStat value={recipients.filter((r) => r.status === "unverified" || r.status === "imported").length} label="Recipients needing verification" />
+                <RelayStat value={recipients.filter((r) => r.status === "unverified" || r.status === "imported").length} label="Recipients to verify" />
               </RelayCard>
             </div>
             <div className="relay-actions relay-mt-5">
-              <RelayButton onClick={() => go("send")}>Send document</RelayButton>
+              <RelayButton onClick={() => go("send")}>Send a document</RelayButton>
               <RelayButton variant="ghost" onClick={() => go("received")}>View received</RelayButton>
             </div>
             <hr className="relay-divider" />
             <RelaySectionHead level={2} title="Recent activity" />
             {docs.length === 0 ? (
               <RelayEmptyState title="No Relay documents yet">
-                <p>Nothing sealed on this device. Send your first document and it will appear here.</p>
+                <p>Send your first document and it will appear here.</p>
               </RelayEmptyState>
             ) : (
               <RelayCard flat>
@@ -617,10 +600,10 @@ export default function RelayApp() {
                     <div key={d.docId} className="relay-list__row">
                       <div className="relay-list__main">
                         <div className="relay-list__title">{d.fileName}</div>
-                        <div className="relay-list__meta">{documentStatus(d)} · {d.createdAt.slice(0, 10)} · commitment <code className="relay-mono">{d.commitment.slice(0, 18)}…</code></div>
+                        <div className="relay-list__meta">{documentStatus(d)}, {d.createdAt.slice(0, 10)}, commitment <code className="relay-mono">{d.commitment.slice(0, 18)}…</code></div>
                       </div>
                       {d.onChain.txHash && (
-                        <a href={explorerTxUrl(d.onChain.txHash)} target="_blank" rel="noreferrer">tx</a>
+                        <a href={explorerTxUrl(d.onChain.txHash)} target="_blank" rel="noreferrer">View transaction</a>
                       )}
                     </div>
                   ))}
@@ -632,15 +615,15 @@ export default function RelayApp() {
 
         {section === "send" && (
           <div className="relay-section">
-            <RelaySectionHead kicker="Send" title="Seal & send" lede="Encrypt locally, store ciphertext only. A recipient is never trusted from a typed address — only from a verified card." />
+            <RelaySectionHead title="Send a document" lede="Encrypt locally. Store ciphertext only." />
             <div className="relay-grid relay-grid--2">
-              <RelayCard title="Send a document">
+              <RelayCard>
                 <div className="relay-stack">
                   <RelayField label="Recipient">
                     <select className="relay-input" value={sendRecipientId} onChange={(e) => setSendRecipientId(e.target.value)}>
                       <option value="">Choose a verified recipient…</option>
                       {recipients.map((r) => (
-                        <option key={r.id} value={r.id}>{r.displayName} — {r.status} ({shortAddr(r.address)})</option>
+                        <option key={r.id} value={r.id}>{r.displayName}, {r.status} ({shortAddr(r.address)})</option>
                       ))}
                     </select>
                   </RelayField>
@@ -659,22 +642,22 @@ export default function RelayApp() {
                   <div>
                     <RelayButton disabled={busy !== "" || !wallet || !sendRecipient || !sendFile}
                       onClick={() => void sendDocument()}>
-                      {busy === "send" ? "Sealing…" : "Encrypt locally & store ciphertext"}
+                      {busy === "send" ? "Sealing…" : "Encrypt and store"}
                     </RelayButton>
                   </div>
                   {!wallet && <p className="relay-fine">Connect or create a wallet first.</p>}
                 </div>
                 {lastSent && (
                   <p className="relay-copy relay-mt-4">
-                    Sent: {lastSent.fileName} · doc id <code className="relay-mono">{lastSent.docId}</code><br />
+                    Sent: {lastSent.fileName}. Document <code className="relay-mono">{lastSent.docId}</code><br />
                     Commitment: <code className="relay-mono">{lastSent.commitment}</code>
                   </p>
                 )}
               </RelayCard>
-              <RelayCard title="Recipients" kicker="Verify first">
+              <RelayCard title="Recipients">
                 <p className="relay-copy">
-                  Import a QoreSeal recipient card (JSON) from the recipient, then verify it against the Diana registry.
-                  A recipient is never verified just because an address was typed in.
+                  Import a QoreSeal recipient card (JSON), then verify it against the Diana registry. A recipient is
+                  trusted only from a verified card, never from a typed address.
                 </p>
                 <div className="relay-stack">
                   <input className="relay-input" placeholder="Display name (e.g. Bob)" value={cardName}
@@ -690,13 +673,13 @@ export default function RelayApp() {
                   {recipients.map((r) => (
                     <div key={r.id} className="relay-list__row">
                       <div className="relay-list__main">
-                        <div className="relay-list__title">{r.displayName} · {shortAddr(r.address)}</div>
+                        <div className="relay-list__title">{r.displayName}, {shortAddr(r.address)}</div>
                         <div className="relay-list__meta">{r.statusDetail}</div>
                       </div>
                       <RelayBadge tone={recipientTone(r.status)}>{r.status}</RelayBadge>
                       <div className="relay-list__actions">
                         <RelayButton variant="ghost" disabled={busy !== "" || !r.card} onClick={() => void verifyRecipient(r.id)}>
-                          Verify against chain registry
+                          Verify on chain
                         </RelayButton>
                       </div>
                     </div>
@@ -710,13 +693,12 @@ export default function RelayApp() {
         {section === "received" && (
           <div className="relay-section">
             <RelaySectionHead
-              kicker="Received"
-              title="Received documents"
-              lede="Only documents addressed to your connected identity are listed. Retrieval verifies the commitment before decryption; a mismatch refuses to show the file."
+              title="Received"
+              lede="Only documents addressed to you. Each is verified before it is decrypted."
             />
             {receivedDocs.length === 0 ? (
               <RelayEmptyState title="Nothing received yet">
-                <p>Documents sealed for you will appear here once someone sends them to your address.</p>
+                <p>Documents sealed for you will appear here.</p>
               </RelayEmptyState>
             ) : (
               <RelayCard flat>
@@ -725,11 +707,11 @@ export default function RelayApp() {
                     <div key={d.docId} className="relay-list__row">
                       <div className="relay-list__main">
                         <div className="relay-list__title">{d.fileName}</div>
-                        <div className="relay-list__meta">from {shortAddr(d.senderAddress)} · {d.createdAt.slice(0, 10)} · {documentStatus(d)}</div>
+                        <div className="relay-list__meta">From {shortAddr(d.senderAddress)}, {d.createdAt.slice(0, 10)}, {documentStatus(d)}</div>
                       </div>
                       <div className="relay-list__actions">
                         <RelayButton disabled={busy !== ""} onClick={() => void receiveDocument(d)}>
-                          {busy === `receive-${d.docId}` ? "Verifying…" : "Verify & decrypt"}
+                          {busy === `receive-${d.docId}` ? "Verifying…" : "Verify and decrypt"}
                         </RelayButton>
                         <RelayButton variant="ghost" disabled={busy !== "" || d.revoked}
                           onClick={() => void run(`revoke-${d.docId}`, async () => {
@@ -742,7 +724,7 @@ export default function RelayApp() {
                       </div>
                       {receiveResult && (
                         <a href={receiveResult.url} download={receiveResult.name}>
-                          Download decrypted file ({receiveResult.name})
+                          Download {receiveResult.name}
                         </a>
                       )}
                     </div>
@@ -755,10 +737,10 @@ export default function RelayApp() {
 
         {section === "verify" && (
           <div className="relay-section">
-            <RelayCard title="Verify a document" kicker="Commitment check" featured>
+            <RelayCard title="Verify a document" featured>
               <p className="relay-copy">
                 Enter a document id. Relay recomputes the SHA-256 commitment of the stored ciphertext and compares it
-                with the recorded commitment. It only shows VERIFIED when the comparison succeeds.
+                with the recorded one.
               </p>
               <div className="relay-actions">
                 <input className="relay-input" placeholder="Document id" value={verifyDocId}
@@ -769,7 +751,9 @@ export default function RelayApp() {
               </div>
               {verifyResult && <p className="relay-copy relay-mt-4">{verifyResult}</p>}
               <p className="relay-copy relay-mt-4">
-                Registry contract: {RELAY_REGISTRY_ADDRESS ? RELAY_REGISTRY_ADDRESS : "not deployed yet"} ·
+                Registry contract: {RELAY_REGISTRY_ADDRESS ? RELAY_REGISTRY_ADDRESS : "not deployed yet"}
+              </p>
+              <p className="relay-copy">
                 Explorer: <a href={QORECHAIN_EXPLORER_URL} target="_blank" rel="noreferrer">{QORECHAIN_EXPLORER_URL}</a>
               </p>
             </RelayCard>
@@ -778,23 +762,23 @@ export default function RelayApp() {
 
         {section === "security" && (
           <div className="relay-section">
-            <RelaySectionHead kicker="Security" title="Wallet & network" />
+            <RelaySectionHead title="Wallet and network" />
             <div className="relay-grid relay-grid--2">
-              <RelayCard title="Wallet & signing capability">
+              <RelayCard title="Wallet">
                 {wallet ? (
                   <div className="relay-stack">
-                    <p className="relay-copy">{wallet.label} — {shortAddr(wallet.address)}</p>
+                    <p className="relay-copy">{wallet.label}, {shortAddr(wallet.address)}</p>
                     <p className="relay-copy">{wallet.readiness}</p>
-                    <p className="relay-copy">Can submit EVM tx: {wallet.capabilities.canSubmitEvmTx ? "yes" : "no"}</p>
-                    <p className="relay-copy">Can submit native tx: {wallet.capabilities.canSubmitNativeTx ? "yes" : "no"}</p>
+                    <p className="relay-copy">Can send EVM transactions: {wallet.capabilities.canSubmitEvmTx ? "yes" : "no"}</p>
+                    <p className="relay-copy">Can send native transactions: {wallet.capabilities.canSubmitNativeTx ? "yes" : "no"}</p>
                     <p className="relay-copy">Can decrypt Relay documents: {wallet.capabilities.canDecryptRelayDocuments ? "yes" : "no"}</p>
                   </div>
                 ) : (
                   <p className="relay-copy">No wallet connected.</p>
                 )}
                 <div className="relay-actions relay-mt-4">
-                  <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Relay local wallet locked."); }}>
-                    Lock local wallet
+                  <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Wallet locked."); }}>
+                    Lock wallet
                   </RelayButton>
                   <RelayButton variant="ghost" onClick={() => void fetchVerificationStatus(wallet?.address ?? "").then((s) => setNotice(`Email verification: ${s.verified ? "verified" : "not verified"}.`)).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))} disabled={!wallet}>
                     Check email verification
@@ -812,18 +796,18 @@ export default function RelayApp() {
               </RelayCard>
               <RelayCard title="Network">
                 <div className="relay-stack">
-                  <p className="relay-copy">Diana EVM RPC: {chain?.ok ? `live, chain 9800, block ${chain.blockNumber ?? "?"}` : `unreachable (${chain?.error ?? "unknown"})`}</p>
+                  <p className="relay-copy">Diana RPC: {chain?.ok ? `live, chain 9800, block ${chain.blockNumber ?? "?"}` : `unreachable (${chain?.error ?? "unknown"})`}</p>
                   <p className="relay-copy">QoreX installed: {qorex?.installed ? "yes" : "no"}</p>
                   <p className="relay-copy">Registry contract: {RELAY_REGISTRY_ADDRESS || "not deployed"}</p>
-                  <p className="relay-copy">Storage: IndexedDB on this device (ciphertext only){/* Supabase when configured */}</p>
+                  <p className="relay-copy">Storage: this device, ciphertext only</p>
                 </div>
                 <div className="relay-mt-4">
                   <RelayButton variant="ghost" onClick={() => void run("recheck", async () => {
                     setChain(await checkDianaChain());
                     setQorex(await probeQorexStatus());
-                    setNotice("Status re-checked.");
+                    setNotice("Status checked.");
                   })}>
-                    Re-check status
+                    Check again
                   </RelayButton>
                 </div>
               </RelayCard>
@@ -834,13 +818,12 @@ export default function RelayApp() {
         {section === "history" && (
           <div className="relay-section">
             <RelaySectionHead
-              kicker="History"
               title="Transaction history"
-              lede="Only real QoreChain transactions are listed. Phase 0 has submitted none — QoreX 0.3.x cannot submit EVM transactions from a website — so this list is empty until a real registration happens."
+              lede="Only real QoreChain transactions appear here. Phase 0 has submitted none."
             />
             {docs.filter((d) => d.onChain.txHash).length === 0 ? (
-              <RelayEmptyState title="No on-chain Relay transactions yet">
-                <p>When a real registration is submitted, its transaction will be listed here.</p>
+              <RelayEmptyState title="No on-chain transactions yet">
+                <p>A real registration will appear here when one is submitted.</p>
               </RelayEmptyState>
             ) : (
               <RelayCard flat>
@@ -862,7 +845,7 @@ export default function RelayApp() {
       </main>
 
       <footer className="relay-shell">
-        <p className="relay-footer">VAULTORA RELAY · QORECHAIN DIANA TESTNET · CHAIN 9800 · CIPHERTEXT ONLY</p>
+        <p className="relay-footer">Vaultora Relay. QoreChain Diana testnet. Only ciphertext leaves this device.</p>
       </footer>
     </div>
   );

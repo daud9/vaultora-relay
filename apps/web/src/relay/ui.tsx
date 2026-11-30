@@ -4,6 +4,9 @@
  * Small, single-purpose, presentational: each one maps to one class (or a
  * small set) in relay.css and carries no Relay logic. RelayApp composes
  * these; nothing else in the app imports them.
+ *
+ * There are no eyebrow labels anywhere in this system: sections open
+ * with their heading, never with a small caps line above it.
  */
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
@@ -32,14 +35,13 @@ export function RelayButton({ variant = "primary", className = "", ...rest }: Re
 
 interface RelayCardProps {
   title?: string;
-  kicker?: string;
   featured?: boolean;
   flat?: boolean;
   className?: string;
   children: ReactNode;
 }
 
-export function RelayCard({ title, kicker, featured, flat, className = "", children }: RelayCardProps) {
+export function RelayCard({ title, featured, flat, className = "", children }: RelayCardProps) {
   const classes = [
     "relay-card",
     featured ? "relay-card--featured" : "",
@@ -50,7 +52,6 @@ export function RelayCard({ title, kicker, featured, flat, className = "", child
     .join(" ");
   return (
     <section className={classes}>
-      {kicker && <p className="relay-card__kicker">{kicker}</p>}
       {title && <h2 className="relay-card__title">{title}</h2>}
       <div className="relay-card__body">{children}</div>
     </section>
@@ -105,12 +106,10 @@ export function RelayField({ label, hint, children }: { label: string; hint?: st
 }
 
 export function RelaySectionHead({
-  kicker,
   title,
   lede,
   level = 1,
 }: {
-  kicker?: string;
   title: string;
   lede?: string;
   level?: 1 | 2;
@@ -118,7 +117,6 @@ export function RelaySectionHead({
   const TitleTag = level === 1 ? "h1" : "h2";
   return (
     <div className="relay-section-head">
-      {kicker && <p className="relay-kicker">{kicker}</p>}
       <TitleTag className={level === 1 ? "relay-h1" : "relay-h2"}>{title}</TitleTag>
       {lede && <p className="relay-lede">{lede}</p>}
     </div>
@@ -143,56 +141,52 @@ export function RelayEmptyState({ title, children }: { title: string; children?:
   );
 }
 
-export function RelayBusy({ label }: { label: string }) {
+export function RelayBusy() {
   return (
     <p className="relay-busy" role="status">
       <span className="relay-busy__ring" aria-hidden="true" />
-      Working… ({label})
+      Working…
     </p>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Brand + pipeline navigation                                         */
+/* Brand + navigation                                                  */
 /* ------------------------------------------------------------------ */
 
 export function RelayBrand({ onHome }: { onHome: () => void }) {
   return (
     <button type="button" className="relay-brand" onClick={onHome} aria-label="Vaultora Relay — home">
       <span className="relay-mark" aria-hidden="true">◆</span>
-      <span className="relay-wordmark">
-        <span className="relay-wordmark__vaultora">Vaultora</span>
-        <span className="relay-wordmark__relay">RELAY</span>
-      </span>
+      <span className="relay-wordmark">Vaultora Relay</span>
     </button>
   );
 }
 
-export interface RelayPipelineItem {
+export interface RelayNavItem {
   id: string;
   label: string;
 }
 
-export function RelayPipeline({
+export function RelayNav({
   items,
   activeId,
   onNavigate,
 }: {
-  items: RelayPipelineItem[];
+  items: RelayNavItem[];
   activeId: string;
   onNavigate: (id: string) => void;
 }) {
   return (
-    <nav className="relay-pipeline" aria-label="Relay sections">
-      {items.map((item, i) => (
+    <nav className="relay-nav" aria-label="Relay sections">
+      {items.map((item) => (
         <button
           key={item.id}
           type="button"
-          className="relay-pipeline__step"
+          className="relay-nav__link"
           aria-current={item.id === activeId ? "page" : undefined}
           onClick={() => onNavigate(item.id)}
         >
-          <span className="relay-pipeline__num">{String(i + 1).padStart(2, "0")}</span>
           {item.label}
         </button>
       ))}

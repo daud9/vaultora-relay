@@ -596,7 +596,7 @@ describe("Relay is the default route on the Relay site", () => {
   it("renders Relay on an empty hash instead of the vault setup screen", async () => {
     window.location.hash = "";
     render(<App />);
-    expect(await screen.findByRole("heading", { name: /Send a document only its recipient can open\./i })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /Only the recipient can open it\./i })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Set up your vault" })).toBeNull();
   });
 
