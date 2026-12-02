@@ -127,6 +127,70 @@ export async function signOutCloudAccount(): Promise<void> {
   if (error) throw new Error("The cloud account could not be signed out.");
 }
 
+/** The envelope bytes a Relay storage adapter reads and writes. */
+export interface RelayEnvelopeClient {
+  upload(path: string, bytes: Uint8Array): Promise<void>;
+  download(path: string): Promise<Uint8Array | null>;
+  remove(path: string): Promise<void>;
+}
+
+/**
+ * The cloud envelope client for Relay: the app's configured Supabase
+ * client, bucket `vaultora-ciphertext`. Paths are bucket-relative and
+ * must already be owner-prefixed (`<auth.uid()>/<docId>.envelope`) —
+ * the vault migration's storage.objects policies require the first path
+ * segment to equal the caller's `auth.uid()`. A missing object downloads
+ * as `null` (absent); any other failure throws so the caller never
+ * mistakes a network or policy error for "no envelope".
+ */
+export function createRelayEnvelopeClient(): RelayEnvelopeClient {
+  const supabase = getClient();
+  return {
+    async upload(path: string, bytes: Uint8Array): Promise<void> {
+      // Copy the view's bytes into a fresh ArrayBuffer: BlobPart
+      // requires a plain ArrayBuffer, and the caller's Uint8Array may
+      // sit on a SharedArrayBuffer or a larger buffer.
+      const uploadBytes = new Uint8Array(bytes.byteLength);
+      uploadBytes.set(bytes);
+      const { error } = await supabase.storage.from(BUCKET).upload(
+        path,
+        new Blob([uploadBytes.buffer], { type: "application/octet-stream" }),
+        { cacheControl: "0", contentType: "application/octet-stream", upsert: true },
+      );
+      if (error) throw new Error("The sealed Relay envelope could not be uploaded. Check the private Storage policies and connection.");
+    },
+    async download(path: string): Promise<Uint8Array | null> {
+      const { data, error } = await supabase.storage.from(BUCKET).download(path);
+      if (error) {
+        const status = (error as { statusCode?: unknown }).statusCode;
+        if (status === 404 || status === "404") return null;
+        throw new Error("The sealed Relay envelope could not be downloaded. Check the private Storage policies and connection.");
+      }
+      if (!data) return null;
+      if (data.size <= 16 || data.size > MAX_CIPHERTEXT_BYTES) throw new Error("A Relay envelope has an invalid size.");
+      return new Uint8Array(await data.arrayBuffer());
+    },
+    async remove(path: string): Promise<void> {
+      const { error } = await supabase.storage.from(BUCKET).remove([path]);
+      if (error) throw new Error("A Relay envelope could not be removed from cloud storage.");
+    },
+  };
+}
+
+/**
+ * The authenticated cloud user id Relay cloud storage is keyed under.
+ * The Relay envelope path is `<auth.uid()>/<docId>.envelope`; the caller
+ * must be signed in to the cloud account (the app shell's cloud sign-in
+ * shares the session with Relay on this origin). Throws a clear error
+ * when nobody is signed in instead of building a path for nobody.
+ */
+export async function getRelayCloudUserId(): Promise<string> {
+  const { data, error } = await getClient().auth.getUser();
+  if (error || !data.user) throw new Error("Sign in to the cloud account before using Relay cloud storage.");
+  if (!UUID_PATTERN.test(data.user.id)) throw new Error("The authenticated cloud account has an invalid user identifier.");
+  return data.user.id;
+}
+
 async function authenticatedUser(): Promise<{ id: string; email: string | null }> {
   const { data, error } = await getClient().auth.getUser();
   if (error || !data.user) throw new Error("Sign in to the cloud account before using encrypted document sync.");

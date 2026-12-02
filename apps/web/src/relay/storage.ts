@@ -10,13 +10,26 @@
  *
  * Supabase adapter: reuses the app's existing `vaultora-ciphertext` bucket
  * (see src/lib/supabaseVault.ts) for envelope bytes, under
- * `relay/<docId>.envelope`, with the same ciphertext-only rule. It is only
- * constructed when Supabase is configured; otherwise Relay stays local and
- * says so. No Supabase table is written by Phase 0 — the metadata record
- * lives in IndexedDB; the SQL draft for relay tables is
- * supabase/migrations/20261129_relay_phase0.sql (not applied).
+ * `<owner auth.uid()>/<docId>.envelope`, with the same ciphertext-only
+ * rule. The path is owner-prefixed because the vault migration's
+ * storage.objects policies require the first path segment to equal the
+ * caller's auth.uid(); a `relay/` prefix would be denied on upload.
+ * `createRelayStorage()` returns this adapter when Supabase is
+ * configured (VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY) and the
+ * IndexedDB adapter otherwise. The caller must be signed in to the
+ * cloud account for cloud operations (the app shell's cloud sign-in
+ * shares the session with Relay); a cloud call without a session fails
+ * with a clear error instead of writing anywhere. Metadata still lives
+ * in local IndexedDB in Phase 1 — the relay_documents table migration
+ * (supabase/migrations/20261129_relay_phase0.sql, still draft) is what
+ * a later cross-device metadata sync will read; envelope bytes are the
+ * only thing in the cloud today.
  */
-import { isSupabaseConfigured } from "../lib/supabaseVault";
+import { createRelayEnvelopeClient, getRelayCloudUserId, isSupabaseConfigured } from "../lib/supabaseVault";
+import type { RelayEnvelopeClient } from "../lib/supabaseVault";
+
+/** Backwards-compatible name for the envelope client the adapter takes. */
+export type { RelayEnvelopeClient as SupabaseEnvelopeClient } from "../lib/supabaseVault";
 
 export interface RelayDocumentMetadata {
   docId: string;
@@ -154,33 +167,54 @@ export class IndexedDbRelayStorage implements RelayStorage {
 
 /**
  * Supabase-backed envelope storage. The caller supplies the storage
- * operations (the app's configured client); this class only decides what
- * is stored — ciphertext bytes under `relay/<docId>.envelope` — and never
- * sees plaintext. Metadata stays in IndexedDB in Phase 0.
+ * operations (the app's configured client) and the authenticated cloud
+ * user id; this class only decides what is stored — ciphertext bytes
+ * under `<owner auth.uid()>/<docId>.envelope` — and never sees
+ * plaintext. The owner id is resolved lazily (once, then cached) so the
+ * adapter can be constructed synchronously by `createRelayStorage()`
+ * and still fail closed with a clear error when nobody is signed in.
+ * Metadata stays in IndexedDB in Phase 1.
  */
-export interface SupabaseEnvelopeClient {
-  upload(path: string, bytes: Uint8Array): Promise<void>;
-  download(path: string): Promise<Uint8Array | null>;
-  remove(path: string): Promise<void>;
-}
-
 export class SupabaseRelayStorage implements RelayStorage {
   readonly provider = "supabase" as const;
   private readonly local = new IndexedDbRelayStorage();
-  constructor(private readonly client: SupabaseEnvelopeClient) {}
+  private ownerUid: string | null = null;
+  constructor(
+    private readonly client: RelayEnvelopeClient,
+    private readonly resolveOwnerUid: () => Promise<string> = getRelayCloudUserId,
+  ) {}
 
-  private path(docId: string): string {
-    return `relay/${docId}.envelope`;
+  private async uid(): Promise<string> {
+    if (this.ownerUid === null) this.ownerUid = await this.resolveOwnerUid();
+    return this.ownerUid;
+  }
+  private async path(docId: string): Promise<string> {
+    return `${await this.uid()}/${docId}.envelope`;
+  }
+  /**
+   * The object path to read or delete. Prefers the ref recorded in the
+   * local metadata: that is the sender's path, so a recipient (whose own
+   * uid differs) still downloads the sender's envelope instead of
+   * looking under their own uid. Falls back to the caller's own
+   * owner-prefixed path when no metadata ref is recorded.
+   */
+  private async resolveRef(docId: string): Promise<string> {
+    const doc = await this.local.getDocument(docId);
+    if (doc?.storageRef && doc.storageRef.includes("/")) return doc.storageRef;
+    return this.path(docId);
   }
   async putEnvelope(doc: RelayDocumentMetadata, envelope: Uint8Array): Promise<void> {
-    await this.client.upload(this.path(doc.docId), envelope);
-    await this.local.updateDocument({ ...doc, storageProvider: "supabase", storageRef: this.path(doc.docId) });
+    // Resolve the owner id first: without a signed-in cloud account
+    // nothing is uploaded and no metadata is written.
+    const ref = await this.path(doc.docId);
+    await this.client.upload(ref, envelope);
+    await this.local.updateDocument({ ...doc, storageProvider: "supabase", storageRef: ref });
   }
   async getEnvelope(docId: string): Promise<Uint8Array | null> {
-    return this.client.download(this.path(docId));
+    return this.client.download(await this.resolveRef(docId));
   }
   async deleteEnvelope(docId: string): Promise<void> {
-    await this.client.remove(this.path(docId));
+    await this.client.remove(await this.resolveRef(docId));
     await this.local.deleteEnvelope(docId);
   }
   listDocuments(): Promise<RelayDocumentMetadata[]> {
@@ -198,8 +232,18 @@ export function isCloudRelayStorageAvailable(): boolean {
   return isSupabaseConfigured();
 }
 
-/** The Phase 0 default: local IndexedDB, ciphertext only. */
+/**
+ * The Relay store for this deployment. When Supabase is configured
+ * (VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY), envelopes go to
+ * the private cloud bucket under the signed-in user's id and the
+ * IndexedDB adapter keeps only metadata; otherwise Relay stays fully
+ * local on IndexedDB. Cloud operations still fail clearly when nobody
+ * is signed in — configuration alone is not a session.
+ */
 export function createRelayStorage(): RelayStorage {
+  if (isSupabaseConfigured()) {
+    return new SupabaseRelayStorage(createRelayEnvelopeClient());
+  }
   return new IndexedDbRelayStorage();
 }
 
