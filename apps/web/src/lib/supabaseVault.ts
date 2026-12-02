@@ -70,8 +70,13 @@ interface CloudTombstoneRow {
 let client: SupabaseClient | null = null;
 
 function settings(): { url: string; publishableKey: string } | null {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim();
-  const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
+  // The Vercel Supabase integration syncs NEXT_PUBLIC_SUPABASE_URL /
+  // NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (not the VITE_ names), so accept
+  // those as a fallback. VITE_ vars take precedence when both are set.
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim()
+    || import.meta.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+    || import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!url || !publishableKey) return null;
   try {
     const parsed = new URL(url);
