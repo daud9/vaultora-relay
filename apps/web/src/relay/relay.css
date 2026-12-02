@@ -85,6 +85,8 @@
 }
 
 .relay-main {
+  display: flex;
+  flex-direction: column;
   padding: var(--relay-space-6) 0 var(--relay-space-8);
   animation: relay-rise 260ms var(--relay-ease) both;
 }
@@ -501,15 +503,31 @@ input[type="file"].relay-input { padding: 9px 12px; }
 /* Onboarding — one decision per screen, ruled rows, narrow measure.
    The choices are buttons shaped as list rows: the same ruled device
    as the landing's sealed panel, not a card grid. Gold marks the
-   choice; the primary action on each step is the only gold button. */
-.relay-onboard { max-width: 560px; }
+   choice; the primary action on each step is the only gold button.
+   The section fills the app's main row and centres its content in
+   the free space, so on a phone the setup screens sit in the middle
+   of the viewport like the landing hero does — never stranded at the
+   top above an empty stretch. `safe center` falls back to the top
+   when a screen is taller than the viewport, so nothing can clip. */
+.relay-onboard {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  max-width: 560px;
+}
+/* The onboarding titles carry the same presence as the landing hero:
+   the setup screens are the front door of the app, not a settings
+   page. Scoped here so the other app sections keep their smaller
+   heads. */
+.relay-onboard .relay-h1 { font-size: var(--relay-text-display); }
 .relay-choices { display: grid; margin-top: var(--relay-space-5); }
 .relay-choice {
   display: flex;
   gap: var(--relay-space-3);
   align-items: flex-start;
   width: 100%;
-  min-height: 64px;
+  min-height: 76px;
   padding: var(--relay-space-4) 0;
   border: 0;
   border-bottom: 1px solid var(--relay-line-faint);
@@ -522,9 +540,12 @@ input[type="file"].relay-input { padding: 9px 12px; }
 .relay-choice:first-child { border-top: 1px solid var(--relay-line-faint); }
 .relay-choice__mark { color: var(--relay-gold); font-size: var(--relay-text-small); line-height: 1.6; }
 .relay-choice__main { display: grid; gap: 2px; min-width: 0; }
-.relay-choice__title { color: var(--relay-paper); font-weight: 600; }
-.relay-choice__meta { color: var(--relay-ash); font-size: var(--relay-text-small); line-height: 1.5; }
+.relay-choice__title { color: var(--relay-paper); font-size: var(--relay-text-h2); font-weight: 600; }
+.relay-choice__meta { color: var(--relay-ash); font-size: var(--relay-text-body); line-height: 1.5; }
 .relay-backlink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
