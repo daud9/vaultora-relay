@@ -340,6 +340,13 @@
 }
 .relay-btn--danger:hover:not(:disabled) { background: var(--relay-danger-bg); }
 
+/* A link styled as a button keeps the button's text colour: the global
+   link colour would otherwise win on specificity and, on a primary
+   button, hide gold text on the gold background. */
+.relay-root a.relay-btn--primary { color: var(--relay-gold-ink); }
+.relay-root a.relay-btn--ghost { color: var(--relay-paper); }
+.relay-root a.relay-btn--danger { color: var(--relay-rust); }
+
 /* ------------------------------------------------------------------ */
 /* Panels — flat, ruled, no shadow                                     */
 /* ------------------------------------------------------------------ */
@@ -491,10 +498,51 @@ input[type="file"].relay-input { padding: 9px 12px; }
 .relay-built { margin-top: var(--relay-space-7); }
 .relay-built .relay-h2 { margin-bottom: var(--relay-space-2); }
 
+/* Onboarding — one decision per screen, ruled rows, narrow measure.
+   The choices are buttons shaped as list rows: the same ruled device
+   as the landing's sealed panel, not a card grid. Gold marks the
+   choice; the primary action on each step is the only gold button. */
+.relay-onboard { max-width: 560px; }
+.relay-choices { display: grid; margin-top: var(--relay-space-5); }
+.relay-choice {
+  display: flex;
+  gap: var(--relay-space-3);
+  align-items: flex-start;
+  width: 100%;
+  min-height: 64px;
+  padding: var(--relay-space-4) 0;
+  border: 0;
+  border-bottom: 1px solid var(--relay-line-faint);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.relay-choice:first-child { border-top: 1px solid var(--relay-line-faint); }
+.relay-choice__mark { color: var(--relay-gold); font-size: var(--relay-text-small); line-height: 1.6; }
+.relay-choice__main { display: grid; gap: 2px; min-width: 0; }
+.relay-choice__title { color: var(--relay-paper); font-weight: 600; }
+.relay-choice__meta { color: var(--relay-ash); font-size: var(--relay-text-small); line-height: 1.5; }
+.relay-backlink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--relay-ash);
+  font: inherit;
+  font-size: var(--relay-text-small);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.relay-backlink:hover:not(:disabled) { color: var(--relay-paper); }
+.relay-backlink:disabled { cursor: not-allowed; opacity: 0.4; }
+
 /* Spacing helpers — the only sanctioned margins; no inline styles. */
 .relay-mt-3 { margin-top: var(--relay-space-3); }
 .relay-mt-4 { margin-top: var(--relay-space-4); }
 .relay-mt-5 { margin-top: var(--relay-space-5); }
+.relay-mt-6 { margin-top: var(--relay-space-6); }
 .relay-textarea--tall { min-height: 160px; }
 
 .relay-grid { display: grid; gap: var(--relay-space-4); }

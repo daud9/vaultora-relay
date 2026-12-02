@@ -59,11 +59,64 @@ describe("RelayApp shell", () => {
     expect(document.getElementById("relay-sidebar")?.classList.contains("relay-sidebar--open")).toBe(true);
   });
 
-  it("renders onboarding when routed there", () => {
+  it("renders onboarding as two choices and nothing else", () => {
     renderAt("#relay/onboarding");
     expect(screen.getByRole("heading", { name: /Set up your wallet/i })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /Create a Relay wallet with a passkey/i })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /Connect QoreX/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Create a wallet/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Connect QoreX/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Restore existing wallet/i })).toBeTruthy();
+    // The initial screen is two choices: no recovery forms, no
+    // passphrase fields, no passkey controls, no disconnect button,
+    // no email card.
+    expect(screen.queryByText(/Passkey PRF/i)).toBeNull();
+    expect(screen.queryByText(/Connect QoreX \(EVM\)/i)).toBeNull();
+    expect(screen.queryByText(/Disconnect QoreX/i)).toBeNull();
+    expect(screen.queryByText(/Get QoreX/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Restore wallet$/i })).toBeNull();
+    expect(screen.queryByText(/Verify your email/i)).toBeNull();
+    expect(screen.queryByLabelText(/Recovery phrase/i)).toBeNull();
+  });
+
+  it("opens the create screen with the passkey and phrase choices", () => {
+    renderAt("#relay/onboarding");
+    fireEvent.click(screen.getByRole("button", { name: /Create a wallet/i }));
+    expect(screen.getByRole("heading", { name: /^Create a wallet$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Create with Passkey/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Create with Recovery Phrase/i })).toBeTruthy();
+    // Phrase choice shows the passphrase field and the create action.
+    fireEvent.click(screen.getByRole("button", { name: /Create with Recovery Phrase/i }));
+    expect(screen.getByLabelText(/^Passphrase$/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Create wallet$/i })).toBeTruthy();
+    // Back returns to the two choices.
+    fireEvent.click(screen.getByRole("button", { name: /^Back$/i }));
+    expect(screen.getByRole("button", { name: /Create a wallet/i })).toBeTruthy();
+    // Passkey choice shows its own action, and no passphrase field.
+    fireEvent.click(screen.getByRole("button", { name: /Create a wallet/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Create with Passkey/i }));
+    expect(screen.getByRole("button", { name: /Create passkey wallet/i })).toBeTruthy();
+    expect(screen.queryByLabelText(/^Passphrase$/i)).toBeNull();
+  });
+
+  it("opens the connect screen and shows the install state when QoreX is missing", async () => {
+    renderAt("#relay/onboarding");
+    fireEvent.click(screen.getByRole("button", { name: /Connect QoreX/i }));
+    expect(screen.getByRole("heading", { name: /^Connect QoreX$/i })).toBeTruthy();
+    // Discovery runs first; with no QoreX in this environment the
+    // install state follows, with an install option and a re-check.
+    expect(await screen.findByText(/QoreX isn't installed in this browser/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Install QoreX for Android/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Get the browser extension/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Check again/i })).toBeTruthy();
+  });
+
+  it("opens the restore screen without cluttering the initial screen", () => {
+    renderAt("#relay/onboarding");
+    fireEvent.click(screen.getByRole("button", { name: /Restore existing wallet/i }));
+    expect(screen.getByRole("heading", { name: /Restore existing wallet/i })).toBeTruthy();
+    expect(screen.getByLabelText(/Recovery phrase/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Device passkey/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Passphrase$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Restore wallet$/i })).toBeTruthy();
   });
 
   it("renders the dashboard empty state with no wallet connected", () => {

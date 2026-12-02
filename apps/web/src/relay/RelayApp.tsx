@@ -68,7 +68,6 @@ import { documentStatus, isVerifiedRelayRecipient, parseExpiryDays, receiveRelay
 import {
   relayWalletFromLocal,
   relayWalletFromQorex,
-  RELAY_LOCAL_WALLET_LIMIT_NOTE,
 } from "./walletAdapter";
 import type { RelayWallet } from "./walletAdapter";
 import { fetchVerificationStatus, formatCountdown, msUntil, requestCode, resendCode, verifyCode } from "../lib/emailVerification";
@@ -218,6 +217,38 @@ export default function RelayApp() {
   const [restorePassphrase, setRestorePassphrase] = useState("");
   const qorexUnsubscribeRef = useRef<(() => void) | null>(null);
 
+  // Onboarding steps (presentation only): the first screen offers two
+  // choices; each choice opens its own screen. No wallet logic lives
+  // here — every action below calls the existing implementations.
+  type OnboardingStep = "choose" | "create" | "connect" | "restore";
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("choose");
+  const [createChoice, setCreateChoice] = useState<"passkey" | "phrase" | null>(null);
+  // Whether the stored local wallet's material is unlocked in memory
+  // for this session. Set only by create / restore / unlock / lock.
+  const [localUnlocked, setLocalUnlocked] = useState(false);
+  const [qorexDiscovering, setQorexDiscovering] = useState(false);
+
+  // Entering the wallet screens always starts at the two choices. The
+  // recovery-phrase screen is driven by createdMnemonic, not this step,
+  // so a phrase waiting to be confirmed is never lost by navigating.
+  useEffect(() => {
+    if (section === "onboarding") {
+      setOnboardingStep("choose");
+      setCreateChoice(null);
+    }
+  }, [section]);
+
+  // Entering the Connect QoreX screen re-runs discovery, so a QoreX
+  // installed after the first probe is found without a reload.
+  useEffect(() => {
+    if (section !== "onboarding" || onboardingStep !== "connect") return;
+    setQorexDiscovering(true);
+    void probeQorexStatus().then((s) => {
+      setQorex(s);
+      setQorexDiscovering(false);
+    });
+  }, [section, onboardingStep]);
+
   // Tick the OTP countdowns while a code is waiting.
   useEffect(() => {
     if (!emailSent || emailVerified) return;
@@ -233,10 +264,13 @@ export default function RelayApp() {
       });
       setLocalInfo(info);
       setWallet(relayWalletFromLocal(info));
+      setLocalUnlocked(true);
       // Show the recovery phrase once, now. It comes from the unlocked
       // in-memory material only — never from storage.
       setCreatedMnemonic(getUnlockedRelayLocalWallet()?.mnemonic ?? null);
-      setNotice("Wallet created. " + RELAY_LOCAL_WALLET_LIMIT_NOTE);
+      setOnboardingStep("choose");
+      setCreateChoice(null);
+      setNotice("Wallet created.");
       go("onboarding");
     });
   }
@@ -249,8 +283,10 @@ export default function RelayApp() {
       });
       setLocalInfo(info);
       setWallet(relayWalletFromLocal(info));
+      setLocalUnlocked(true);
       setRestorePhrase("");
       setRestorePassphrase("");
+      setOnboardingStep("choose");
       setNotice(
         "Wallet restored from its recovery phrase. It is a local wallet: it can encrypt and decrypt documents, but it cannot submit QoreChain transactions — that still needs QoreX.",
       );
@@ -265,6 +301,8 @@ export default function RelayApp() {
       });
       setLocalInfo(info);
       setWallet(relayWalletFromLocal(info));
+      setLocalUnlocked(true);
+      setOnboardingStep("choose");
       setNotice("Wallet unlocked for this session.");
     });
   }
@@ -316,6 +354,7 @@ export default function RelayApp() {
           // Read-only status is best-effort; connection itself succeeded.
         }
         setNotice(w ? w.readiness : "QoreX connected on Diana.");
+        setOnboardingStep("choose");
       } else {
         const c = await connectQorexNative();
         const status = await probeQorexStatus();
@@ -326,6 +365,7 @@ export default function RelayApp() {
         const w = relayWalletFromQorex(status);
         if (w) setWallet(w);
         setNotice(w ? w.readiness : `QoreX native account connected: ${c.address}.`);
+        setOnboardingStep("choose");
       }
     });
   }
@@ -488,6 +528,80 @@ export default function RelayApp() {
     });
   }
 
+    // Email verification (the send gate's prerequisite). Unchanged logic,
+  // moved out of the crowded wallet screen: it renders under the
+  // connected wallet state only, never on the initial choices.
+  const emailVerifyCard = (
+    <RelayCard title="Verify your email">
+      <p className="relay-copy">
+        Codes last 5 minutes and are single-use.{emailVerified ? " This email is verified." : ""}
+      </p>
+      <div className="relay-stack">
+        <input className="relay-input" type="email" placeholder="you@example.com" value={email}
+          onChange={(e) => setEmail(e.target.value)} />
+        <div>
+          <RelayButton variant="ghost" disabled={busy !== "" || !email || !wallet}
+            onClick={() => void run("email-send", async () => {
+              const sent = await requestCode(wallet!.address, email);
+              setEmailSent(true);
+              setCodeExpiresAt(sent.expiresAt);
+              setResendAvailableAt(sent.resendAvailableAt);
+              setNotice("Code sent.");
+            })}>
+            Send code
+          </RelayButton>
+        </div>
+        {emailSent && (
+          <div className="relay-stack">
+            <p className="relay-fine">
+              Code expires in {formatCountdown(msUntil(codeExpiresAt, nowTick))}.
+              {resendAvailableAt && msUntil(resendAvailableAt, nowTick) > 0
+                ? ` Resend available in ${formatCountdown(msUntil(resendAvailableAt, nowTick))}.`
+                : " You can request a new code."}
+            </p>
+            <div className="relay-actions">
+              <input className="relay-input" placeholder="6-digit code" value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)} />
+              <RelayButton disabled={busy !== ""}
+                onClick={() => void run("email-verify", async () => {
+                  await verifyCode(wallet!.address, email, otpCode);
+                  // The server confirmed the code; only now is the
+                  // email verified. Sending checks the server again.
+                  setEmailVerified(true);
+                  setCodeExpiresAt(null);
+                  setNotice("Email verified.");
+                })}>
+                Verify
+              </RelayButton>
+              <RelayButton variant="ghost" disabled={busy !== "" || !resendAvailableAt || msUntil(resendAvailableAt, nowTick) > 0}
+                onClick={() => void run("email-resend", async () => {
+                  const sent = await resendCode(wallet!.address, email);
+                  setCodeExpiresAt(sent.expiresAt);
+                  setResendAvailableAt(sent.resendAvailableAt);
+                  setNotice("New code sent.");
+                })}>
+                Resend code
+              </RelayButton>
+            </div>
+          </div>
+        )}
+        {!wallet && <p className="relay-fine">Create or connect a wallet first. The code is tied to the wallet address.</p>}
+      </div>
+    </RelayCard>
+  );
+
+  // Plain-language line for the connected QoreX state, derived from the
+  // same status the adapter uses — no implementation terms on screen.
+  const qorexConnectedLine = !qorex?.evmOnDiana
+    ? "Connected, but not on the Diana testnet. Switch networks inside QoreX."
+    : qorex.coinType === 118
+      ? "This account cannot use the network's transaction lane. Switch to your other QoreX account in QoreX."
+      : qorex.pqcRegistered === false
+        ? "QoreX needs a key registered for this account before it can submit transactions. Register it inside QoreX."
+        : wallet?.transactionReady
+          ? "Ready to send documents and register them on the network."
+          : "Connected to the Diana testnet. Whether this QoreX build submits transactions from a website is untested until the first one is sent.";
+
   return (
     <div className={section === "landing" ? "relay-root" : "relay-root relay-root--app"}>
       {section === "landing" ? (
@@ -617,206 +731,267 @@ export default function RelayApp() {
         )}
 
         {section === "onboarding" && (
-          <div className="relay-section">
-            <RelaySectionHead
-              title="Set up your wallet"
-            />
-            <div className="relay-grid relay-grid--2">
-              <RelayCard title="Create a Relay wallet with a passkey">
+          <div className="relay-section relay-onboard">
+            {createdMnemonic ? (
+              // The recovery phrase, shown once at creation. Setup does
+              // not advance past this screen until the user confirms.
+              <>
+                <RelaySectionHead title="Save your recovery phrase" />
                 <p className="relay-copy">
-                  A local QoreChain key and seal keys, wrapped with AES-256-GCM and stored encrypted on this device.
-                  Plaintext keys are never stored.
+                  <strong>Shown once.</strong> Write these words down on paper, offline, in order.
+                  Anyone with them can recreate this wallet. They will never be shown again.
                 </p>
-                {localInfo ? (
-                  <div className="relay-stack">
-                    <p className="relay-copy">Wallet on this device, {shortAddr(localInfo.evmAddress)} ({localInfo.wrapping} wrapping).</p>
-                    {createdMnemonic && (
-                      <div className="relay-stack">
-                        <p className="relay-copy">
-                          <strong>Your recovery phrase — shown once.</strong> Write these words down on paper, offline,
-                          in order. Anyone with them can recreate this wallet. They will never be shown again.
-                        </p>
-                        <textarea className="relay-input relay-textarea--tall" readOnly value={createdMnemonic}
-                          onFocus={(e) => e.target.select()} aria-label="Recovery phrase" />
-                        <div>
-                          <RelayButton onClick={() => { setCreatedMnemonic(null); setNotice("Recovery phrase confirmed saved. It will not be shown again."); }}>
-                            I saved my recovery phrase
-                          </RelayButton>
-                        </div>
-                      </div>
-                    )}
-                    <div className="relay-actions">
-                      <RelayButton disabled={busy !== ""} onClick={() => void unlockLocalWallet()}>
-                        {busy === "unlock-wallet" ? "Unlocking…" : "Unlock wallet"}
-                      </RelayButton>
-                      <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Wallet locked."); }}>
-                        Lock
+                <textarea className="relay-input relay-textarea--tall" readOnly value={createdMnemonic}
+                  onFocus={(e) => e.target.select()} aria-label="Recovery phrase" />
+                <p className="relay-fine">
+                  The phrase is never stored in plaintext, never emailed, and never shown again.
+                </p>
+                <div className="relay-actions">
+                  <RelayButton onClick={() => { setCreatedMnemonic(null); setLocalUnlocked(true); setOnboardingStep("choose"); setCreateChoice(null); setNotice("Recovery phrase confirmed saved. It will not be shown again."); }}>
+                    I saved my recovery phrase
+                  </RelayButton>
+                </div>
+              </>
+            ) : onboardingStep === "create" ? (
+              // Create: two ways to protect the wallet, then the action.
+              <>
+                <button type="button" className="relay-backlink" onClick={() => { setOnboardingStep("choose"); setCreateChoice(null); }}>
+                  Back
+                </button>
+                <RelaySectionHead title="Create a wallet" />
+                <div className="relay-choices">
+                  <button type="button" className="relay-choice" onClick={() => { setCreateChoice("passkey"); setWrapMethod("prf"); }}>
+                    <span className="relay-choice__mark" aria-hidden="true">◆</span>
+                    <span className="relay-choice__main">
+                      <span className="relay-choice__title">Create with Passkey</span>
+                      <span className="relay-choice__meta">Your device passkey protects the wallet stored here.</span>
+                    </span>
+                  </button>
+                  <button type="button" className="relay-choice" onClick={() => { setCreateChoice("phrase"); setWrapMethod("passphrase"); }}>
+                    <span className="relay-choice__mark" aria-hidden="true">◆</span>
+                    <span className="relay-choice__main">
+                      <span className="relay-choice__title">Create with Recovery Phrase</span>
+                      <span className="relay-choice__meta">Protect it with a passphrase and back it up with a recovery phrase.</span>
+                    </span>
+                  </button>
+                </div>
+                {createChoice === "passkey" && (
+                  <div className="relay-stack relay-mt-5">
+                    <p className="relay-copy">Your device will ask you to create a passkey. It protects the wallet stored on this device and never leaves it. A recovery phrase is still shown once, as your backup.</p>
+                    <div>
+                      <RelayButton disabled={busy !== ""} onClick={() => void createLocalWallet()}>
+                        {busy === "create-wallet" ? "Creating…" : "Create passkey wallet"}
                       </RelayButton>
                     </div>
-                    {localInfo.wrapping === "passphrase" && (
-                      <input className="relay-input" type="password" placeholder="Passphrase to unlock" value={passphrase}
-                        onChange={(e) => setPassphrase(e.target.value)} />
-                    )}
+                  </div>
+                )}
+                {createChoice === "phrase" && (
+                  <div className="relay-stack relay-mt-5">
+                    <p className="relay-copy">Choose a passphrase to protect the wallet on this device. Your recovery phrase is the backup — anyone with it can recreate the wallet.</p>
+                    <input className="relay-input" type="password" placeholder="Passphrase (at least 12 characters)" value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)} aria-label="Passphrase" />
+                    <div>
+                      <RelayButton disabled={busy !== ""} onClick={() => void createLocalWallet()}>
+                        {busy === "create-wallet" ? "Creating…" : "Create wallet"}
+                      </RelayButton>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : onboardingStep === "connect" ? (
+              // Connect QoreX: discovery first, then one connect action.
+              <>
+                <button type="button" className="relay-backlink" onClick={() => setOnboardingStep("choose")}>
+                  Back
+                </button>
+                <RelaySectionHead title="Connect QoreX" />
+                {qorexDiscovering ? (
+                  <p className="relay-copy">Looking for QoreX…</p>
+                ) : qorex && !qorex.installed ? (
+                  <div className="relay-stack">
+                    <p className="relay-copy">QoreX isn't installed in this browser. Install it, then come back here — nothing on this device changes either way.</p>
+                    <div className="relay-actions">
+                      <a className="relay-btn relay-btn--primary" href={QOREX_DOWNLOAD_URLS.android} target="_blank" rel="noreferrer">Install QoreX for Android</a>
+                      <a className="relay-btn relay-btn--ghost" href={QOREX_DOWNLOAD_URLS.chrome} target="_blank" rel="noreferrer">Get the browser extension</a>
+                    </div>
+                    <div>
+                      <RelayButton variant="ghost" disabled={busy !== ""} onClick={() => { setQorexDiscovering(true); void probeQorexStatus().then((s) => { setQorex(s); setQorexDiscovering(false); }); }}>
+                        Check again
+                      </RelayButton>
+                    </div>
                   </div>
                 ) : (
                   <div className="relay-stack">
-                    <div className="relay-actions" role="group" aria-label="Wrapping method">
-                      <RelayButton variant={wrapMethod === "prf" ? "primary" : "ghost"} onClick={() => setWrapMethod("prf")}>Passkey PRF</RelayButton>
-                      <RelayButton variant={wrapMethod === "passphrase" ? "primary" : "ghost"} onClick={() => setWrapMethod("passphrase")}>Passphrase</RelayButton>
-                    </div>
-                    {wrapMethod === "passphrase" && (
-                      <input className="relay-input" type="password" placeholder="Passphrase (min 12 characters)" value={passphrase}
-                        onChange={(e) => setPassphrase(e.target.value)} />
-                    )}
+                    <p className="relay-copy">QoreX will ask you to approve this site. Approve in QoreX to continue.</p>
                     <div>
-                      <RelayButton disabled={busy !== ""} onClick={() => void createLocalWallet()}>
-                        {busy === "create-wallet" ? "Creating…" : "Create Relay wallet"}
+                      <RelayButton disabled={busy !== ""} onClick={() => void connectQorex("evm")}>
+                        {busy === "connect-qorex" ? "Connecting…" : "Connect QoreX"}
                       </RelayButton>
                     </div>
-                    <p className="relay-fine">Verify your email below. Email alone never recovers this wallet.</p>
+                    <div>
+                      <button type="button" className="relay-backlink" disabled={busy !== ""} onClick={() => void connectQorex("native")}>
+                        Connect a native QoreX account instead
+                      </button>
+                    </div>
                   </div>
                 )}
-              </RelayCard>
-
-              <RelayCard title="Connect QoreX">
-                <p className="relay-copy">
-                  Detected through EIP-6963, never through <code className="relay-mono">window.ethereum</code>.
-                  {qorex && !qorex.installed && " QoreX is not installed in this browser."}
-                </p>
-                <div className="relay-actions">
-                  <RelayButton disabled={busy !== ""} onClick={() => void connectQorex("evm")}>
-                    {busy === "connect-qorex" ? "Connecting…" : "Connect QoreX (EVM)"}
-                  </RelayButton>
-                  <RelayButton variant="ghost" disabled={busy !== ""} onClick={() => void connectQorex("native")}>
-                    Connect QoreX (native)
-                  </RelayButton>
-                  <RelayButton variant="ghost" disabled={busy !== "" || !qorex?.installed || !wallet || wallet.kind !== "qorex"} onClick={() => disconnectQorexWallet()}>
-                    Disconnect QoreX
-                  </RelayButton>
-                  <a className="relay-btn relay-btn--ghost" href={QOREX_DOWNLOAD_URLS.chrome} target="_blank" rel="noreferrer">Get QoreX</a>
-                </div>
-                {qorex?.installed && (
-                  <div className="relay-stack">
-                    <p className="relay-copy">EVM on Diana: {qorex.evmOnDiana ? "yes" : "no. Switch networks inside QoreX"}</p>
-                    <p className="relay-copy">Native signing: {qorex.nativeSignAndBroadcast ? "declared" : "not declared"}</p>
-                    <p className="relay-copy">EVM transactions from this page: {qorex.evmTxSupported === true ? "confirmed working" : qorex.evmTxSupported === false ? "refused by this build" : "untested — no transaction submitted yet"}</p>
-                    {qorex.coinType !== null && <p className="relay-copy">Account coin type: {qorex.coinType} {qorex.coinType === 118 ? "(EVM lane unavailable)" : ""}</p>}
-                    {qorex.pqcRegistered !== null && <p className="relay-copy">PQC key registered: {qorex.pqcRegistered ? "yes" : "no"}</p>}
-                    {qorex.kemRegistered !== null && <p className="relay-copy">KEM key registered: {qorex.kemRegistered ? "yes" : "no"}</p>}
-                    {qorex.evmWindowLive !== null && <p className="relay-copy">EVM window live: {qorex.evmWindowLive ? "yes" : "no"}</p>}
-                  </div>
-                )}
-              </RelayCard>
-
-              <RelayCard title="Restore a wallet from its recovery phrase">
-                <p className="relay-copy">
-                  Enter the phrase shown once at creation to recreate the wallet on this device. Restoring needs the
-                  phrase, plus a new passkey or passphrase to wrap it here. A restored wallet is still a local wallet:
-                  it cannot submit QoreChain transactions — that still needs QoreX.
-                </p>
-                <p className="relay-fine">
-                  Wallets created after phrase backup was added restore exactly. A wallet created before then restores
-                  the same addresses, but documents sealed with the original wallet cannot be decrypted on the restored
-                  device — its seal keys were random, not derived from the phrase.
-                </p>
+              </>
+            ) : onboardingStep === "restore" ? (
+              // Restore: phrase + new protection, on its own screen.
+              <>
+                <button type="button" className="relay-backlink" onClick={() => setOnboardingStep("choose")}>
+                  Back
+                </button>
+                <RelaySectionHead title="Restore existing wallet" />
                 <div className="relay-stack">
+                  <p className="relay-copy">
+                    Enter the recovery phrase shown once at creation to recreate the wallet on this device. Restoring needs the
+                    phrase, plus a new passkey or passphrase to protect it here.
+                  </p>
                   <textarea className="relay-input" placeholder="Enter the recovery phrase, words separated by spaces" value={restorePhrase}
                     onChange={(e) => setRestorePhrase(e.target.value)} aria-label="Recovery phrase" />
-                  <div className="relay-actions" role="group" aria-label="Wrapping method for restored wallet">
-                    <RelayButton variant={restoreMethod === "prf" ? "primary" : "ghost"} onClick={() => setRestoreMethod("prf")}>Passkey PRF</RelayButton>
+                  <div className="relay-actions" role="group" aria-label="Protection for restored wallet">
+                    <RelayButton variant={restoreMethod === "prf" ? "primary" : "ghost"} onClick={() => setRestoreMethod("prf")}>Device passkey</RelayButton>
                     <RelayButton variant={restoreMethod === "passphrase" ? "primary" : "ghost"} onClick={() => setRestoreMethod("passphrase")}>Passphrase</RelayButton>
                   </div>
                   {restoreMethod === "passphrase" && (
-                    <input className="relay-input" type="password" placeholder="New passphrase (min 12 characters)" value={restorePassphrase}
-                      onChange={(e) => setRestorePassphrase(e.target.value)} />
+                    <input className="relay-input" type="password" placeholder="New passphrase (at least 12 characters)" value={restorePassphrase}
+                      onChange={(e) => setRestorePassphrase(e.target.value)} aria-label="New passphrase" />
                   )}
                   <div>
                     <RelayButton disabled={busy !== "" || !restorePhrase.trim()} onClick={() => void restoreLocalWallet()}>
                       {busy === "restore-wallet" ? "Restoring…" : "Restore wallet"}
                     </RelayButton>
                   </div>
+                  <p className="relay-fine">
+                    Wallets created after phrase backup was added restore exactly. A wallet created before then restores the same
+                    addresses, but documents sealed with the original wallet cannot be opened on the restored device — its seal keys
+                    were random, not derived from the phrase.
+                  </p>
+                  <p className="relay-fine">
+                    A restored wallet is still a local wallet: it can seal and open documents, but it cannot submit network
+                    transactions — that still needs QoreX.
+                  </p>
                 </div>
-              </RelayCard>
-
-              <RelayCard title="Verify your email">
+              </>
+            ) : wallet?.kind === "qorex" ? (
+              // QoreX connected: address, what it can do, disconnect.
+              <>
+                <RelaySectionHead title="Wallet connected" />
+                <RelayCard featured>
+                  <p className="relay-copy"><strong>QoreX</strong></p>
+                  <p className="relay-copy"><code className="relay-mono">{shortAddr(wallet.address)}</code></p>
+                  <p className="relay-copy">{qorexConnectedLine}</p>
+                </RelayCard>
+                <div className="relay-actions relay-mt-5">
+                  <RelayButton variant="ghost" disabled={busy !== ""} onClick={() => disconnectQorexWallet()}>
+                    Disconnect QoreX
+                  </RelayButton>
+                </div>
+              </>
+            ) : wallet && localUnlocked ? (
+              // Local wallet, unlocked: what it can do, lock, connect QoreX, recovery.
+              <>
+                <RelaySectionHead title="Wallet ready" />
+                <RelayCard featured>
+                  <p className="relay-copy"><strong>Relay wallet on this device</strong></p>
+                  <p className="relay-copy"><code className="relay-mono">{shortAddr(wallet.address)}</code></p>
+                  <p className="relay-copy">Can seal and open documents. It cannot submit network transactions — connect QoreX for that.</p>
+                </RelayCard>
+                <div className="relay-actions relay-mt-5">
+                  <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setLocalUnlocked(false); setNotice("Wallet locked."); }}>
+                    Lock wallet
+                  </RelayButton>
+                  <RelayButton variant="ghost" onClick={() => setOnboardingStep("connect")}>
+                    Connect QoreX
+                  </RelayButton>
+                </div>
+                <div className="relay-mt-6">
+                  <RelayCard title="Recovery">
+                    <p className="relay-copy">
+                      There is no recovery without your passkey or passphrase. No codes are emailed. Lose both and the
+                      wallet is gone. Your recovery phrase is shown once, at creation — write it down offline. It is never
+                      stored in plaintext, never emailed, and never shown again.
+                    </p>
+                    <RelayButton
+                      variant="danger"
+                      onClick={() => void run("delete-wallet", async () => {
+                        await deleteRelayLocalWallet();
+                        setLocalInfo(null);
+                        setWallet(null);
+                        setLocalUnlocked(false);
+                        setNotice("Wallet deleted from this device.");
+                      })}
+                      disabled={!localInfo}
+                    >
+                      Delete stored wallet
+                    </RelayButton>
+                  </RelayCard>
+                </div>
+              </>
+            ) : localInfo ? (
+              // A wallet is stored on this device but locked: one job, unlock it.
+              <>
+                <RelaySectionHead title="Your wallet is on this device" />
                 <p className="relay-copy">
-                  Codes last 5 minutes and are single-use.{emailVerified ? " This email is verified." : ""}
+                  <code className="relay-mono">{shortAddr(localInfo.evmAddress)}</code>
                 </p>
                 <div className="relay-stack">
-                  <input className="relay-input" type="email" placeholder="you@example.com" value={email}
-                    onChange={(e) => setEmail(e.target.value)} />
+                  {localInfo.wrapping === "passphrase" && (
+                    <input className="relay-input" type="password" placeholder="Passphrase to unlock" value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)} aria-label="Passphrase to unlock" />
+                  )}
                   <div>
-                    <RelayButton variant="ghost" disabled={busy !== "" || !email || !wallet}
-                      onClick={() => void run("email-send", async () => {
-                        const sent = await requestCode(wallet!.address, email);
-                        setEmailSent(true);
-                        setCodeExpiresAt(sent.expiresAt);
-                        setResendAvailableAt(sent.resendAvailableAt);
-                        setNotice("Code sent.");
-                      })}>
-                      Send code
+                    <RelayButton disabled={busy !== ""} onClick={() => void unlockLocalWallet()}>
+                      {busy === "unlock-wallet" ? "Unlocking…" : "Unlock wallet"}
                     </RelayButton>
                   </div>
-                  {emailSent && (
-                    <div className="relay-stack">
-                      <p className="relay-fine">
-                        Code expires in {formatCountdown(msUntil(codeExpiresAt, nowTick))}.
-                        {resendAvailableAt && msUntil(resendAvailableAt, nowTick) > 0
-                          ? ` Resend available in ${formatCountdown(msUntil(resendAvailableAt, nowTick))}.`
-                          : " You can request a new code."}
-                      </p>
-                      <div className="relay-actions">
-                        <input className="relay-input" placeholder="6-digit code" value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)} />
-                        <RelayButton disabled={busy !== ""}
-                          onClick={() => void run("email-verify", async () => {
-                            await verifyCode(wallet!.address, email, otpCode);
-                            // The server confirmed the code; only now is the
-                            // email verified. Sending checks the server again.
-                            setEmailVerified(true);
-                            setCodeExpiresAt(null);
-                            setNotice("Email verified.");
-                          })}>
-                          Verify
-                        </RelayButton>
-                        <RelayButton variant="ghost" disabled={busy !== "" || !resendAvailableAt || msUntil(resendAvailableAt, nowTick) > 0}
-                          onClick={() => void run("email-resend", async () => {
-                            const sent = await resendCode(wallet!.address, email);
-                            setCodeExpiresAt(sent.expiresAt);
-                            setResendAvailableAt(sent.resendAvailableAt);
-                            setNotice("New code sent.");
-                          })}>
-                          Resend code
-                        </RelayButton>
-                      </div>
-                    </div>
-                  )}
-                  {!wallet && <p className="relay-fine">Create or connect a wallet first. The code is tied to the wallet address.</p>}
+                  <p className="relay-fine">
+                    {localInfo.wrapping === "prf"
+                      ? "Your device will ask for your passkey."
+                      : "Enter the passphrase you chose when this wallet was created."}
+                  </p>
                 </div>
-              </RelayCard>
-
-              <RelayCard title="Recovery">
-                <p className="relay-copy">
-                  There is no recovery without your passkey or passphrase. No codes are emailed. Lose both and the
-                  wallet is gone. Your recovery phrase is shown once, at creation — write it down offline. It is never
-                  stored in plaintext, never emailed, and never shown again.
-                </p>
-                <RelayButton
-                  variant="danger"
-                  onClick={() => void run("delete-wallet", async () => {
-                    await deleteRelayLocalWallet();
-                    setLocalInfo(null);
-                    setWallet(null);
-                    setNotice("Wallet deleted from this device.");
-                  })}
-                  disabled={!localInfo}
-                >
-                  Delete stored wallet
-                </RelayButton>
-              </RelayCard>
-            </div>
+                <div className="relay-mt-6">
+                  <button type="button" className="relay-backlink" onClick={() => setOnboardingStep("connect")}>
+                    Connect QoreX instead
+                  </button>
+                </div>
+              </>
+            ) : (
+              // The two choices, and nothing else.
+              <>
+                <RelaySectionHead title="Set up your wallet" />
+                <p className="relay-copy">Your wallet holds the keys that seal and open your documents.</p>
+                <div className="relay-choices">
+                  <button type="button" className="relay-choice" onClick={() => setOnboardingStep("create")}>
+                    <span className="relay-choice__mark" aria-hidden="true">◆</span>
+                    <span className="relay-choice__main">
+                      <span className="relay-choice__title">Create a wallet</span>
+                      <span className="relay-choice__meta">Create a secure Vaultora Relay wallet on this device.</span>
+                    </span>
+                  </button>
+                  <button type="button" className="relay-choice" onClick={() => setOnboardingStep("connect")}>
+                    <span className="relay-choice__mark" aria-hidden="true">◆</span>
+                    <span className="relay-choice__main">
+                      <span className="relay-choice__title">Connect QoreX</span>
+                      <span className="relay-choice__meta">Connect your existing QoreX wallet.</span>
+                    </span>
+                  </button>
+                </div>
+                <div className="relay-mt-6">
+                  <button type="button" className="relay-backlink" onClick={() => setOnboardingStep("restore")}>
+                    Restore existing wallet
+                  </button>
+                </div>
+              </>
+            )}
+            {wallet && !createdMnemonic && (wallet.kind === "qorex" || localUnlocked) && (
+              <div className="relay-mt-6">{emailVerifyCard}</div>
+            )}
           </div>
         )}
+
 
         {section === "dashboard" && (
           <div className="relay-section">
@@ -1044,7 +1219,7 @@ export default function RelayApp() {
                   <p className="relay-copy">No wallet connected.</p>
                 )}
                 <div className="relay-actions relay-mt-4">
-                  <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setNotice("Wallet locked."); }}>
+                  <RelayButton variant="ghost" onClick={() => { lockRelayLocalWallet(); setWallet(null); setLocalUnlocked(false); setNotice("Wallet locked."); }}>
                     Lock wallet
                   </RelayButton>
                   <RelayButton variant="ghost" onClick={() => void fetchVerificationStatus(wallet?.address ?? "").then((s) => setNotice(`Email verification: ${s.verified ? "verified" : "not verified"}.`)).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))} disabled={!wallet}>
