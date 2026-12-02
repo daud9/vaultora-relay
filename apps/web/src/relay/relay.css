@@ -189,6 +189,73 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* App shell — the app lives behind the landing, in a sidebar          */
+/* ------------------------------------------------------------------ */
+
+/* Two columns: sidebar, then the content. The landing never gets this
+   class, so the front door stays a single column. */
+.relay-root--app {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-areas:
+    "sidebar topbar"
+    "sidebar main"
+    "sidebar footer";
+  min-height: 100vh;
+}
+.relay-root--app .relay-sidebar { grid-area: sidebar; }
+.relay-root--app .relay-topbar { grid-area: topbar; }
+.relay-root--app .relay-main { grid-area: main; }
+.relay-root--app > footer { grid-area: footer; }
+
+.relay-sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: var(--relay-space-5) var(--relay-space-4);
+  border-right: 1px solid var(--relay-line-faint);
+}
+
+.relay-sidebar__brand { margin-bottom: var(--relay-space-6); }
+
+/* The same nav, turned vertical: the active item gets a gold left rule
+   instead of the bottom rule it has in a horizontal bar. */
+.relay-sidebar .relay-nav {
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 0;
+}
+.relay-sidebar .relay-nav__link {
+  padding: var(--relay-space-3);
+  border-bottom: 0;
+  border-left: 2px solid transparent;
+  text-align: left;
+}
+.relay-sidebar .relay-nav__link[aria-current="page"] {
+  border-bottom-color: transparent;
+  border-left-color: var(--relay-gold);
+}
+
+.relay-sidebar__foot {
+  display: grid;
+  gap: 2px;
+  margin-top: auto;
+  padding-top: var(--relay-space-4);
+  border-top: 1px solid var(--relay-line-faint);
+  color: var(--relay-ash);
+  font-size: var(--relay-text-small);
+  line-height: 1.5;
+}
+.relay-sidebar__foot strong { color: var(--relay-paper); font-weight: 600; }
+
+/* The top bar exists only to open the drawer on small screens. */
+.relay-topbar { display: none; }
+.relay-menu-btn { min-height: 40px; padding: 0 14px; }
+.relay-backdrop { display: none; }
+
+/* ------------------------------------------------------------------ */
 /* Type                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -410,6 +477,20 @@ input[type="file"].relay-input { padding: 9px 12px; }
   font-size: var(--relay-text-small);
 }
 
+/* Landing — the sealed document, and what it is built on. One flat
+   panel carries the idea; the facts underneath are ruled rows, the
+   same device the app uses for records. */
+.relay-sealed { margin-top: var(--relay-space-6); }
+.relay-sealed__head {
+  display: flex;
+  align-items: center;
+  gap: var(--relay-space-3);
+  margin-bottom: var(--relay-space-2);
+}
+.relay-sealed__head .relay-card__title { margin: 0; }
+.relay-built { margin-top: var(--relay-space-7); }
+.relay-built .relay-h2 { margin-bottom: var(--relay-space-2); }
+
 /* Spacing helpers — the only sanctioned margins; no inline styles. */
 .relay-mt-3 { margin-top: var(--relay-space-3); }
 .relay-mt-4 { margin-top: var(--relay-space-4); }
@@ -429,17 +510,6 @@ input[type="file"].relay-input { padding: 9px 12px; }
   border: 0;
   background: var(--relay-line-faint);
 }
-
-/* Plain short list, no numbers. */
-.relay-limits { margin: var(--relay-space-2) 0 0; padding-left: 0; list-style: none; }
-.relay-limits li {
-  padding: var(--relay-space-3) 0;
-  border-bottom: 1px solid var(--relay-line-faint);
-  color: var(--relay-ash);
-  font-size: var(--relay-text-small);
-  line-height: 1.65;
-}
-.relay-limits li:last-child { border-bottom: 0; }
 
 .relay-empty { padding: var(--relay-space-6) 0; }
 .relay-empty__title {
@@ -474,6 +544,51 @@ input[type="file"].relay-input { padding: 9px 12px; }
 @media (max-width: 820px) {
   .relay-grid--2, .relay-grid--3 { grid-template-columns: 1fr; }
   .relay-header__status { margin-left: 0; text-align: left; }
+
+  /* One column; the sidebar becomes a drawer over the content. */
+  .relay-root--app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "topbar"
+      "main"
+      "footer";
+  }
+  .relay-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(280px, 84vw);
+    background: var(--relay-ink);
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition:
+      transform var(--relay-duration) var(--relay-ease),
+      visibility var(--relay-duration) var(--relay-ease);
+  }
+  .relay-sidebar--open { transform: none; visibility: visible; }
+  .relay-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: var(--relay-space-3);
+    padding: var(--relay-space-3) var(--relay-space-4);
+    border-bottom: 1px solid var(--relay-line-faint);
+    background: var(--relay-ink);
+  }
+  .relay-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: rgba(10, 9, 8, 0.72);
+    cursor: pointer;
+  }
 }
 
 @media (max-width: 560px) {
@@ -488,5 +603,6 @@ input[type="file"].relay-input { padding: 9px 12px; }
 @media (prefers-reduced-motion: reduce) {
   .relay-main, .relay-section { animation: none; }
   .relay-btn { transition: none; }
+  .relay-sidebar { transition: none; }
   .relay-busy__ring { animation-duration: 1400ms; }
 }

@@ -7,7 +7,7 @@
  * and must not block the first paint.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { fakeIndexedDB, resetFakeIdb } from "./__tests__/fakeIdb";
 import RelayApp from "./RelayApp";
 
@@ -28,13 +28,35 @@ function renderAt(hash: string) {
 }
 
 describe("RelayApp shell", () => {
-  it("renders the landing hero with Relay's own brand and nav", () => {
+  it("renders the landing hero with Relay's own brand and no app nav", () => {
     renderAt("#relay");
     expect(screen.getByRole("heading", { name: /Only the recipient can open it\./i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Vaultora Relay — home/i })).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: /Relay sections/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Create a wallet/i })).toBeTruthy();
-    expect(screen.getByText(/What Relay can't do yet/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Connect QoreX/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /A sealed document/i })).toBeTruthy();
+    expect(screen.getByText(/sealed-document relay/i)).toBeTruthy();
+    // The landing is the front door: no app navigation here, and the
+    // limits list lives in the audit doc, not on the page.
+    expect(screen.queryByRole("navigation", { name: /Relay sections/i })).toBeNull();
+    expect(screen.queryByText(/What Relay can't do yet/i)).toBeNull();
+  });
+
+  it("renders the app sidebar with navigation on app sections", () => {
+    renderAt("#relay/dashboard");
+    expect(screen.getByRole("navigation", { name: /Relay sections/i })).toBeTruthy();
+    for (const label of ["Dashboard", "Send", "Received", "Verify", "Security"]) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${label}$`) })).toBeTruthy();
+    }
+    // The menu button lives in the top bar, which is display:none on
+    // desktop widths (jsdom has no viewport, so it reads as hidden);
+    // query it with hidden:true and check the toggle behaviour instead.
+    const menu = screen.getByRole("button", { name: /^Menu$/i, hidden: true });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(menu.getAttribute("aria-controls")).toBe("relay-sidebar");
+    fireEvent.click(menu);
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById("relay-sidebar")?.classList.contains("relay-sidebar--open")).toBe(true);
   });
 
   it("renders onboarding when routed there", () => {

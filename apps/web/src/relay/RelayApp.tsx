@@ -130,6 +130,9 @@ function saveRecipients(list: RelayRecipient[]): void {
 
 export default function RelayApp() {
   const [section, setSection] = useState<RelaySection>(() => sectionFromHash());
+  // Sidebar drawer state (small screens only; the sidebar is always
+  // visible on desktop). Closed on every navigation.
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [wallet, setWallet] = useState<RelayWallet | null>(null);
   const [localInfo, setLocalInfo] = useState<RelayLocalWalletPublic | null>(null);
   const [qorex, setQorex] = useState<QorexStatus | null>(null);
@@ -157,6 +160,19 @@ export default function RelayApp() {
     void checkDianaChain().then(setChain);
     return () => window.removeEventListener("hashchange", onHash);
   }, [refreshDocs]);
+
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [section]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSidebarOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidebarOpen]);
 
   const myAddresses = useMemo(() => {
     const addrs = new Set<string>();
@@ -473,24 +489,57 @@ export default function RelayApp() {
   }
 
   return (
-    <div className="relay-root">
-      <header className="relay-header">
-        <div className="relay-shell">
-          <div className="relay-header__row">
-            <RelayBrand onHome={() => go("landing")} />
-            <div className="relay-header__status">
+    <div className={section === "landing" ? "relay-root" : "relay-root relay-root--app"}>
+      {section === "landing" ? (
+        <header className="relay-header">
+          <div className="relay-shell">
+            <div className="relay-header__row">
+              <RelayBrand onHome={() => go("landing")} />
+              <div className="relay-header__status">
+                <strong>Diana testnet</strong>
+                <span>{chain?.ok ? `RPC live, block ${chain.blockNumber ?? "?"}` : "RPC status unknown"}</span>
+              </div>
+            </div>
+            <hr className="relay-signal" aria-hidden="true" />
+          </div>
+        </header>
+      ) : (
+        <>
+          <aside id="relay-sidebar" className={`relay-sidebar${sidebarOpen ? " relay-sidebar--open" : ""}`}>
+            <div className="relay-sidebar__brand">
+              <RelayBrand onHome={() => go("landing")} />
+            </div>
+            <RelayNav
+              items={NAV_ITEMS}
+              activeId={NAV_ITEMS.some((i) => i.id === section) ? section : ""}
+              onNavigate={(id) => {
+                setSidebarOpen(false);
+                go(id as RelaySection);
+              }}
+            />
+            <div className="relay-sidebar__foot">
               <strong>Diana testnet</strong>
               <span>{chain?.ok ? `RPC live, block ${chain.blockNumber ?? "?"}` : "RPC status unknown"}</span>
+              {wallet && <span>{shortAddr(wallet.address)}</span>}
             </div>
+          </aside>
+          {sidebarOpen && (
+            <button type="button" className="relay-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />
+          )}
+          <div className="relay-topbar">
+            <button
+              type="button"
+              className="relay-btn relay-btn--ghost relay-menu-btn"
+              aria-expanded={sidebarOpen}
+              aria-controls="relay-sidebar"
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              Menu
+            </button>
+            <RelayBrand onHome={() => go("landing")} />
           </div>
-          <hr className="relay-signal" aria-hidden="true" />
-          <RelayNav
-            items={NAV_ITEMS}
-            activeId={NAV_ITEMS.some((i) => i.id === section) ? section : ""}
-            onNavigate={(id) => go(id as RelaySection)}
-          />
-        </div>
-      </header>
+        </>
+      )}
 
       <main className="relay-shell relay-main">
         {error && <RelayAlert kind="error">{error}</RelayAlert>}
@@ -504,7 +553,8 @@ export default function RelayApp() {
                 Only the recipient can open it.
               </h1>
               <p className="relay-lede">
-                Relay seals documents on this device and stores ciphertext only.
+                Vaultora Relay is a sealed-document relay on the QoreChain Diana testnet. A document is sealed on your
+                device and travels as ciphertext — only the named recipient can open it.
               </p>
               <div className="relay-hero__actions">
                 <RelayButton onClick={() => go("onboarding")}>Create a wallet</RelayButton>
@@ -514,22 +564,55 @@ export default function RelayApp() {
                 Sealed with ML-KEM-1024 and X25519, AES-256-GCM. Commitments are SHA-256.
               </p>
             </div>
-            <RelayCard title="What Relay can't do yet" featured>
-              <ul className="relay-limits">
-                <li>
-                  Passkey wallets can't sign QoreChain transactions. WebAuthn has no ML-DSA-87, so on-chain work needs QoreX.
-                </li>
-                <li>
-                  QoreX can send EVM transactions from a website in current builds, but only with a registered PQC key and an authorization window opened in QoreX. Relay claims support only after a transaction has actually succeeded — until then it is untested, and nothing is faked.
-                </li>
-                <li>
-                  QoreX won't manage KEM or PQC keys from a website. Relay reads the registry and checks signed cards against it.
-                </li>
-                <li>
-                  Documents are capped at 10 MiB and stored on this device.
-                </li>
-              </ul>
-            </RelayCard>
+            <section className="relay-card relay-sealed" aria-labelledby="relay-sealed-title">
+              <div className="relay-sealed__head">
+                <span className="relay-mark" aria-hidden="true">◆</span>
+                <h2 id="relay-sealed-title" className="relay-card__title">A sealed document</h2>
+              </div>
+              <div className="relay-list">
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Sealed</div>
+                    <div className="relay-list__meta">The document is encrypted on this device, before it is sent or stored.</div>
+                  </div>
+                </div>
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Carried</div>
+                    <div className="relay-list__meta">What travels is ciphertext. The commitment is its SHA-256 fingerprint.</div>
+                  </div>
+                </div>
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Opened</div>
+                    <div className="relay-list__meta">Only the named recipient can decrypt it, after the commitment is checked.</div>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section className="relay-built" aria-labelledby="relay-built-title">
+              <h2 id="relay-built-title" className="relay-h2">Built on</h2>
+              <div className="relay-list">
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Network</div>
+                    <div className="relay-list__meta">QoreChain Diana testnet, chain 9800.</div>
+                  </div>
+                </div>
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Storage</div>
+                    <div className="relay-list__meta">Ciphertext only. Nothing readable leaves this device.</div>
+                  </div>
+                </div>
+                <div className="relay-list__row">
+                  <div className="relay-list__main">
+                    <div className="relay-list__title">Seal keys</div>
+                    <div className="relay-list__meta">Made on this device and stored wrapped, never sent.</div>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         )}
 
