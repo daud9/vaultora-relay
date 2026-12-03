@@ -539,9 +539,14 @@ export function createEmailOtpHandler(deps: EmailOtpHandlerDeps = {}) {
     const identity = requireOtpIdentity(body);
     const record = await store.get(identity);
     const codeSent = Boolean(record && record.codeHash && now() < record.expiresAt);
+    // The account email is never returned here: anyone who knows a
+    // wallet identity could otherwise enumerate the address on file
+    // with no authentication. Callers that need the address already
+    // have it (they typed it to request the code, or hold a local
+    // record of the verification).
     return {
       success: true,
-      email: record ? record.email : null,
+      email: null,
       codeSent,
       sentAt: codeSent && record ? iso(record.createdAt) : null,
       expiresAt: codeSent && record ? iso(record.expiresAt) : null,

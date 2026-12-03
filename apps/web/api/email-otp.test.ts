@@ -287,7 +287,7 @@ describe("email OTP: Relay wallet identity", () => {
     // leaves no second record behind.
     expect(await h.store.get(RELAY_EVM)).toBeNull();
     const status = await h.call({ action: "status", identity: RELAY_EVM_LOWER });
-    expect(status.body).toMatchObject({ success: true, codeSent: true, email: EMAIL });
+    expect(status.body).toMatchObject({ success: true, codeSent: true, email: null });
   });
 
   it("rejects invalid Relay identities", async () => {
@@ -665,11 +665,14 @@ describe("email OTP: status", () => {
     await h.call({ action: "send", contractId: CONTRACT_ID, email: EMAIL });
     const sent = await h.call({ action: "status", contractId: CONTRACT_ID });
     expect(sent.body).toMatchObject({
-      email: EMAIL,
+      // The status response never discloses the account email: anyone
+      // who knows the wallet identity could otherwise enumerate it.
+      email: null,
       codeSent: true,
       verified: false,
       verifiedAt: null,
     });
+    expect(JSON.stringify(sent.body)).not.toContain(EMAIL);
     expect(typeof sent.body.sentAt).toBe("string");
     expect(typeof sent.body.expiresAt).toBe("string");
     expect(JSON.stringify(sent.body)).not.toContain(h.provider.lastCode);
@@ -683,11 +686,12 @@ describe("email OTP: status", () => {
     expect(verified.status).toBe(200);
     const done = await h.call({ action: "status", contractId: CONTRACT_ID });
     expect(done.body).toMatchObject({
-      email: EMAIL,
+      email: null,
       codeSent: false,
       sentAt: null,
       verified: true,
     });
+    expect(JSON.stringify(done.body)).not.toContain(EMAIL);
     expect(typeof done.body.verifiedAt).toBe("string");
   });
 

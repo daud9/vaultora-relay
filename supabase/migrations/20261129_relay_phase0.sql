@@ -1,5 +1,10 @@
--- VAULTORA Relay (Phase 0) schema — DRAFT, NOT APPLIED to any live project.
--- Staged in the repository only. Do not apply until Daud reviews it.
+-- VAULTORA Relay (Phase 0) schema — APPLIED to the live Supabase project
+-- (database supabase-crimson-drawer, ref svpilblolkmswfyghypd) by the owner
+-- on 2026-12-02; all five tables verified present via the public REST
+-- endpoint with RLS denying anonymous reads. The private
+-- `vaultora-ciphertext` bucket was created the same day. Keep this file
+-- as the record of what is live: do not edit the schema here without
+-- applying the same change to the project.
 --
 -- Rules enforced by this schema:
 --   * No private keys, no plaintext documents, no plaintext OTP codes,
